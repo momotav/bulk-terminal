@@ -42,8 +42,9 @@ export interface ShareCardData {
   /** Liquidation-price step series over the trade (widens at partial liqs).
    *  Empty when leverage is unknown → no liq line drawn. */
   liqCurve?: { t: number; price: number }[];
-  /** BULK's record says it was liquidated. Rarely set: BULK liquidates in slices
-   *  and leaves closeReason 'normal', so the liq fills in `events` are the real signal. */
+  /** The position ENDED in a liquidation (BULK's record, or a final liquidation fill).
+   *  A trade only trimmed by partial liquidations and then closed by the trader is not
+   *  one: survivors get no blast and no LIQ line. */
   liquidated?: boolean;
 }
 
@@ -122,12 +123,13 @@ export function TradeShareCard({ data, onClose }: Props) {
   const notional = size * avgEntry;
   const margin = leverage > 0 ? notional / leverage : notional;
 
-  // The liquidation story of this trade. A trade that was only ever sliced and then
-  // closed by hand counts: across real wallets none ended on a liquidation fill. The
-  // blast lands on the last slice, and earlier slices get a small hit on the way.
+  // The liquidation story of this trade, only when it ended in one. A trade that was
+  // trimmed by partial liquidations and then closed by the trader survived: it gets
+  // no blast (the card used to treat it as the end, though the trade went on, often
+  // to a profit). The blast lands on the last slice, earlier slices get a small hit.
   const blast = useMemo(() => {
     const slices = data.events.filter((e) => e.liq === 'full' || e.liq === 'partial');
-    if (isOpen || (!slices.length && !data.liquidated)) return null;
+    if (isOpen || !data.liquidated) return null;
     const last = slices[slices.length - 1];
     const t = last?.t ?? closedAt;
     const price = last?.price ?? data.exitPrice;
@@ -269,12 +271,16 @@ export function TradeShareCard({ data, onClose }: Props) {
   // Returns null before the first point (and when leverage is unknown → no line).
   const liqAt = useCallback((t: number): number | null => {
     const lc = data.liqCurve;
+    // The LIQ line belongs on a live position, or on a trade that ended in a
+    // liquidation. On a trade that survived partial cuts and was closed by the
+    // trader, a red LIQ line reads as if it was liquidated there, so it's left off.
+    if (!isOpen && !data.liquidated) return null;
     if (!lc || !lc.length) return null;
     if (t < lc[0].t) return null;
     let p = lc[0].price;
     for (const q of lc) { if (q.t <= t) p = q.price; else break; }
     return p;
-  }, [data.liqCurve]);
+  }, [data.liqCurve, data.liquidated, isOpen]);
 
   // Fractional candle index for an arbitrary timestamp (for marker placement).
   const idxAtTime = useCallback((cs: Candle[], t: number): number => {

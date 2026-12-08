@@ -264,8 +264,15 @@ export default function ObserveTradePage() {
     );
   }
 
-  // BULK leaves closeReason 'normal' on these, so the liquidation fills are the signal.
-  const liquidated = !life.isOpen && (pinnedRecord?.liquidated || life.events.some((e) => e.liq === 'partial' || e.liq === 'full'));
+  // "Liquidated" means the position ENDED in a liquidation: BULK's record says so
+  // (liquidated / closeReason), or with no record, the final fill was a liquidation.
+  // A position that was only trimmed by partial liquidations and then closed by the
+  // trader is a survivor, not a liquidation: BULK records those closeReason 'normal'.
+  const lastEvent = life.events[life.events.length - 1];
+  const liquidated = !life.isOpen && (pinnedRecord
+    ? !!pinnedRecord.liquidated || /liq/i.test(pinnedRecord.closeReason ?? '')
+    : !!lastEvent?.liq);
+  const partlyLiquidated = !life.isOpen && !liquidated && life.events.some((e) => e.liq === 'partial' || e.liq === 'full');
   // For a LIVE position, prefer BULK's authoritative unrealized PnL over the
   // fills-reconstructed value so the number matches the wallet page exactly.
   const displayPnl = (life.isOpen && livePos && Number.isFinite(livePos.unrealizedPnl))
@@ -280,6 +287,20 @@ export default function ObserveTradePage() {
   const heldMs = (life.closedAt ?? Date.now()) - life.openedAt;
   // For a closed trade show the exit price (last fill), not the live mark.
   const lastPrice = life.isOpen ? markPrice : (life.events.length ? life.events[life.events.length - 1].price : markPrice);
+  // What a closed trade exited at: BULK's average close price, else the size-weighted
+  // average of every fill that reduced it (partial liquidations included).
+  // (A plain calculation, not a hook: this runs after the page's early returns.)
+  const avgExit = (() => {
+    if (life.isOpen) return markPrice;
+    if (pinnedRecord?.closePrice) return pinnedRecord.closePrice;
+    let q = 0, v = 0;
+    for (const e of life.events) {
+      const cut = Math.abs(e.sizeDelta ?? 0);
+      if (e.action === 'open' || e.action === 'add' || !cut || !e.price) continue;
+      q += cut; v += cut * e.price;
+    }
+    return q > 0 ? v / q : lastPrice;
+  })();
 
   const share = async () => {
     try {
@@ -307,7 +328,7 @@ export default function ObserveTradePage() {
             <div className="text-[18px] leading-tight text-[var(--role-content)]">{coin}/USD</div>
             <div className="mt-0.5 text-[13px] text-[var(--role-content-muted)]">
               <span style={{ color: life.side === 'long' ? 'var(--pos)' : 'var(--neg)' }}>{life.side === 'long' ? 'Long' : 'Short'}</span>
-              {liveLeverage > 0 ? ` ${Math.round(liveLeverage)}×` : ''} · {liquidated ? 'Liquidated' : life.isOpen ? 'Open' : 'Closed'}
+              {liveLeverage > 0 ? ` ${Math.round(liveLeverage)}×` : ''} · {liquidated ? 'Liquidated' : life.isOpen ? 'Open' : partlyLiquidated ? 'Closed, survived a partial liquidation' : 'Closed'}
             </div>
           </div>
         </div>
@@ -335,7 +356,7 @@ export default function ObserveTradePage() {
 
         <div>
           <Row label="Avg. entry" value={money(life.avgEntry)} />
-          <Row label={life.isOpen ? 'Mark' : 'Exit'} value={lastPrice ? money(lastPrice) : '—'} />
+          <Row label={life.isOpen ? 'Mark' : 'Avg. exit'} value={avgExit ? money(avgExit) : '—'} />
           <Row label="Size" value={`${formatNumber(life.peakSize, 4)} ${coin}`} />
           <Row label="Value" value={`$${formatCompact(notionalPeak)}`} />
           {/* BULK records no leverage on a closed trade. The only figure it exposes is
@@ -468,8 +489,8 @@ export default function ObserveTradePage() {
             size: life.peakSize,
             leverage: liveLeverage || 0,
             markPrice,
-            exitPrice: life.isOpen ? markPrice : (pinnedRecord?.closePrice ?? lastPrice),
-            liquidated: pinnedRecord?.liquidated,
+            exitPrice: life.isOpen ? markPrice : avgExit,
+            liquidated,
             pnl: displayPnl,
             events: life.events.map((e) => ({ t: e.t, price: e.price, buy: e.sizeDelta > 0, action: e.action, label: e.actionLabel, realized: e.realizedDelta, units: Math.abs(e.sizeDelta), liq: e.liq ?? null })),
             pnlCurve: life.pnlCurve.map((p) => ({ t: p.t, pnl: p.pnl })),
