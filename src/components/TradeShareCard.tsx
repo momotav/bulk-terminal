@@ -402,6 +402,11 @@ export function TradeShareCard({ data, onClose }: Props) {
     const lo = scaleRef.current.lo, hi = scaleRef.current.hi;
     const range = (hi - lo) || 1;
     const yOf = (p: number) => cy0 + (1 - (p - lo) / range) * ch;
+    // Right-hand price axis: about four round levels across the visible range.
+    const rawStep = range / 5.5, mag = Math.pow(10, Math.floor(Math.log10(rawStep || 1)));
+    const tickStep = ([1, 2, 2.5, 5, 10].map((m) => m * mag).find((v) => v >= rawStep) ?? 10 * mag);
+    const levels: number[] = [];
+    for (let v = Math.ceil(lo / tickStep) * tickStep; v <= hi; v += tickStep) { const y = cy0 + (1 - (v - lo) / range) * ch; if (y > cy0 + 6 && y < cy0 + ch - 4) levels.push(v); }
     // Markers sit centred on their candle, just past the wick: buys under, sells over.
     // Liquidation fills print hundreds of dollars past the market and never reach the
     // candles, so their true price would float in empty space; the label carries it.
@@ -422,6 +427,11 @@ export function TradeShareCard({ data, onClose }: Props) {
     // clip the chart band so candles slide off cleanly at the edges
     ctx.save();
     ctx.beginPath(); ctx.rect(cx0 - 1, cy0 - 6, cw + 2, ch + 12); ctx.clip();
+
+    // faint horizontal grid at the axis levels
+    ctx.strokeStyle = V.text3; ctx.globalAlpha = 0.09; ctx.lineWidth = 1;
+    for (const v of levels) { const y = Math.round(yOf(v)) + 0.5; ctx.beginPath(); ctx.moveTo(cx0, y); ctx.lineTo(cx0 + cw, y); ctx.stroke(); }
+    ctx.globalAlpha = 1;
 
     // avg-entry reference line (muted)
     const yE = yOf(avgEntry);
@@ -551,6 +561,12 @@ export function TradeShareCard({ data, onClose }: Props) {
     }
     ctx.globalAlpha = 1;
 
+    // price axis labels (the live price pill sits over them)
+    // Right-aligned to the card's right edge, flush with the live price pill.
+    ctx.font = `10px ${FONT}`; ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillStyle = V.text3;
+    for (const v of levels) { const y = yOf(v); if (Math.abs(y - yC) < 13) continue; ctx.fillText(px(v), cx0 + cw + 3 + 52, y); }
+    ctx.textBaseline = 'alphabetic';
+
     // price pill (outside the clip, at the right)
     roundRect(ctx, cx0 + cw + 3, yC - 11, 52, 22, 6); ctx.fillStyle = tone; ctx.fill();
     ctx.fillStyle = '#fff'; ctx.font = `600 11px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -562,12 +578,17 @@ export function TradeShareCard({ data, onClose }: Props) {
     // size added. Never the raw notional, which read like a fake profit.
     if (active && active.op > 0.02) {
       const { e, x, my, op, scale: lscale, shift } = active;
-      const top = (e.label || (e.buy ? 'Buy' : 'Sell')).toUpperCase();
+      // The fill that closes the trade shows the WHOLE trade's result, not just what
+      // that last fill booked (after partial cuts the two differ, which read as a
+      // mismatch with the big number below).
+      const isFinal = !isOpen && e.action === 'close' && e === data.events[data.events.length - 1];
+      const top = isFinal ? 'TRADE CLOSED' : (e.label || (e.buy ? 'Buy' : 'Sell')).toUpperCase();
       const isExit = e.action === 'reduce' || e.action === 'close' || e.action === 'flip';
+      const booked = isFinal ? data.pnl : e.realized;
       const val = isExit
-        ? `${e.realized >= 0 ? '+' : '−'}$${formatCompact(Math.abs(e.realized))}`
+        ? `${booked >= 0 ? '+' : '−'}$${formatCompact(Math.abs(booked))}`
         : `${formatNumber(e.units, e.units < 1 ? 4 : 2)} ${coin}`;
-      const valColor = isExit ? (e.realized >= 0 ? V.pos : V.neg) : V.text2;
+      const valColor = isExit ? (booked >= 0 ? V.pos : V.neg) : V.text2;
       // A liquidation reads as what was force-sold and where.
       const liqRows: [string, string][] | null = e.liq ? [['Price', px(e.price)], ['Size', `$${formatCompact(e.units * e.price)}`]] : null;
       let bw: number;
