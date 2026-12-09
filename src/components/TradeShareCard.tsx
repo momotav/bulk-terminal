@@ -62,8 +62,10 @@ const LENGTHS = [['short', 'Short', 0.55], ['normal', 'Normal', 1], ['long', 'Lo
 type Length = (typeof LENGTHS)[number][0];
 const LIQ_HOLD_MS = 1500;    // the same on a liquidation card, with the embers still going
 const RESUME_MAX_MS = 1600;  // playing out what happened after the blast
-const FADE_SEC = 1.0;        // marker fade in/out duration
-const LABEL_SEC = 1.3;       // how long a fill's pop-up label stays up
+const FADE_SEC = 0.28;       // marker fade-in (the pop's scale runs a little longer)
+const LABEL_SEC = 1.5;       // how long a fill's pop-up label stays up
+const LABEL_IN_SEC = 0.32, LABEL_OUT_SEC = 0.3; // its spring in / fade out
+const SCALE_TAU_MS = 110;    // y-axis glide: time constant, the same at any frame rate
 // Chart band + body layout (taller chart, tighter bottom gap).
 const CHART_Y = 78, CHART_H = 204;
 const BODY_Y = 302, BODY_H = 206;
@@ -111,6 +113,7 @@ export function pickMime(): string {
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
+const easeOutCubic = (t: number) => 1 - (1 - clamp01(t)) ** 3;
 const pad2 = (n: number) => String(n).padStart(2, '0');
 // DD/MM/YYYY (local time, locale-neutral numerics)
 const fmtDate = (t: number) => { const d = new Date(t); return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()}`; };
@@ -141,6 +144,7 @@ export function TradeShareCard({ data, onClose }: Props) {
   }, [data.events, data.liquidated, data.exitPrice, isOpen, closedAt, size]);
   const glass = useMemo(() => makeGlass(`${address}${symbol}${openedAt}`), [address, symbol, openedAt]);
   const fxRef = useRef<number | null>(null); // ms since the blast; null before it
+  const glassBuf = useRef<HTMLCanvasElement | null>(null); // scratch copy for the frosted bubble
   // The glass is in front of the chart, so damage stays where it happened on screen
   // while the candles scroll on behind it.
   const impactRef = useRef<{ x: number; y: number } | null>(null);
@@ -162,7 +166,7 @@ export function TradeShareCard({ data, onClose }: Props) {
   const rafRef = useRef<number | null>(null);
   const holdRef = useRef<number | null>(null);
   const varsRef = useRef<Record<string, string> | null>(null);
-  const scaleRef = useRef<{ lo: number; hi: number } | null>(null); // smoothed y-axis
+  const scaleRef = useRef<{ lo: number; hi: number; t: number } | null>(null); // smoothed y-axis
   const logoRef = useRef<HTMLImageElement | null>(null);
   const lockupLightRef = useRef<HTMLImageElement | null>(null); // for dark cards
   const lockupDarkRef = useRef<HTMLImageElement | null>(null);  // for light cards
@@ -387,9 +391,14 @@ export function TradeShareCard({ data, onClose }: Props) {
       vhi = Math.max(vhi, Math.min(liqNow, vhi + span * 0.8));
     }
     const vpad = (vhi - vlo) * 0.12 || Math.max(1, vhi * 0.002);
-    const target = { lo: vlo - vpad, hi: vhi + vpad };
+    const target = { lo: vlo - vpad, hi: vhi + vpad, t: now };
     if (!scaleRef.current) scaleRef.current = target;
-    else scaleRef.current = { lo: lerp(scaleRef.current.lo, target.lo, 0.18), hi: lerp(scaleRef.current.hi, target.hi, 0.18) };
+    else {
+      // Time-based easing: a fixed 0.18 per frame glided twice as fast on a 120 Hz
+      // screen as on 60 Hz, and stepped when a frame was dropped.
+      const k = 1 - Math.exp(-Math.max(0, now - scaleRef.current.t) / SCALE_TAU_MS);
+      scaleRef.current = { lo: lerp(scaleRef.current.lo, target.lo, k), hi: lerp(scaleRef.current.hi, target.hi, k), t: now };
+    }
     const lo = scaleRef.current.lo, hi = scaleRef.current.hi;
     const range = (hi - lo) || 1;
     const yOf = (p: number) => cy0 + (1 - (p - lo) / range) * ch;
@@ -398,11 +407,16 @@ export function TradeShareCard({ data, onClose }: Props) {
     // candles, so their true price would float in empty space; the label carries it.
     const MARKER_GAP = 13, MARKER_STEP = 19, MARKER_MAX = 3;
     const candleOf = (t: number) => Math.min(N - 1, Math.floor(idxAtTime(cs, t)));
-    const markerY = (i: number, under: boolean, stack: number) => {
-      const off = MARKER_GAP + stack * MARKER_STEP;
-      const below = yOf(cs[i].l) + off, above = yOf(cs[i].h) - off;
-      // Near the edge of the chart it goes round to the other side of the candle.
-      return under ? (below + 9 > cy0 + ch + 6 ? above : below) : (above - 9 < cy0 - 6 ? below : above);
+    // Every marker sits ABOVE its candle (buys, sells and liquidations alike, the same
+    // as the trade page chart), stacking upward. When a tall candle leaves no room for
+    // the whole stack, the stack slides down to fit, so nothing ever flips under.
+    const perBar = new Map<number, number>();
+    for (const e of data.events) { const b = candleOf(e.t); perBar.set(b, Math.min(MARKER_MAX, (perBar.get(b) ?? 0) + 1)); }
+    const markerY = (i: number, _under: boolean, stack: number) => {
+      const base = yOf(cs[i].h) - MARKER_GAP;
+      const top = base - ((perBar.get(i) ?? 1) - 1) * MARKER_STEP;
+      const shift = Math.max(0, cy0 + 4 - top);
+      return base - stack * MARKER_STEP + shift;
     };
 
     // clip the chart band so candles slide off cleanly at the edges
@@ -426,6 +440,23 @@ export function TradeShareCard({ data, onClose }: Props) {
       ctx.beginPath(); ctx.moveTo(x, yOf(c.h)); ctx.lineTo(x, yOf(c.l)); ctx.stroke();
       const yO = yOf(c.o), yC = yOf(c.c);
       ctx.fillRect(x - bodyW / 2, Math.min(yO, yC), bodyW, Math.max(1, Math.abs(yC - yO)));
+    }
+    // The forming candle: it slides in from the right and GROWS -- its body runs from
+    // the open to where the price is now, its wick reaching out as the bar fills --
+    // instead of the next whole candle appearing in one frame.
+    if (intHead + 1 < N && frac > 0) {
+      const c = cs[intHead + 1];
+      const x = camX(intHead + 1);
+      const grow = easeOutCubic(frac);
+      const cur = price;
+      const up = cur >= c.o;
+      const wHi = lerp(Math.max(c.o, cur), Math.max(c.h, cur), grow);
+      const wLo = lerp(Math.min(c.o, cur), Math.min(c.l, cur), grow);
+      ctx.globalAlpha = easeOutCubic(frac * 2.5);
+      ctx.strokeStyle = up ? V.pos : V.neg; ctx.fillStyle = up ? V.pos : V.neg; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, yOf(wHi)); ctx.lineTo(x, yOf(wLo)); ctx.stroke();
+      const yO = yOf(c.o), yCur = yOf(cur);
+      ctx.fillRect(x - bodyW / 2, Math.min(yO, yCur), bodyW, Math.max(1, Math.abs(yCur - yO)));
     }
     ctx.globalAlpha = 1;
 
@@ -459,15 +490,17 @@ export function TradeShareCard({ data, onClose }: Props) {
     const tone = beforeEntry ? V.text3 : (positive ? V.pos : V.neg);
     const yC = yOf(price);
     ctx.strokeStyle = tone; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
-    ctx.beginPath(); ctx.moveTo(cx0, yC); ctx.lineTo(headX, yC); ctx.stroke();
+    const lineEnd = intHead + 1 < N && frac > 0 ? Math.min(cx0 + cw, camX(intHead + 1)) : headX;
+    ctx.beginPath(); ctx.moveTo(cx0, yC); ctx.lineTo(lineEnd, yC); ctx.stroke();
     ctx.setLineDash([]);
 
     // fill markers (fade in over ~1s on reveal, out as they exit left). Also
     // pick the most-recently-revealed fill to show a pop-up label for.
+    // Timings below are in seconds of replay; `since` is in candles, so convert.
     const candlesPerSec = N / Math.max(2.5, (N / VISIBLE) * SECONDS_PER_SCREEN);
-    const fadeBars = Math.max(0.5, candlesPerSec * FADE_SEC);
+    const secOf = (bars: number) => bars / Math.max(0.01, candlesPerSec);
     const labelBars = Math.max(0.5, candlesPerSec * LABEL_SEC);
-    let active: { x: number; my: number; e: ShareCardEvent; op: number } | null = null;
+    let active: { x: number; my: number; e: ShareCardEvent; op: number; scale: number; shift: number } | null = null;
     const stacked = new Map<number, number>();
     for (const e of data.events) {
       const eIdx = idxAtTime(cs, e.t);
@@ -479,29 +512,29 @@ export function TradeShareCard({ data, onClose }: Props) {
       const x = camX(bar);
       if (x < cx0 - step || x > headX + step) continue;
       const since = h - eIdx;
-      const appear = clamp01(since / fadeBars);
+      const age = secOf(since);
       const edge = clamp01((x - cx0) / (step * 1.5));
-      const op = appear * edge;
+      const op = easeOutCubic(age / FADE_SEC) * edge;
       if (op <= 0.02) continue;
+      // Markers simply fade in on their spot: no bounce, no drop, no ripple. A
+      // liquidation is the same size and style as any fill, just red with an "L".
       const my = markerY(bar, e.buy, stack);
       const isLiq = !!e.liq;
       ctx.globalAlpha = op;
-      // A liquidation marker pops in past its size.
-      const popIn = isLiq ? 1 + 0.7 * (1 - clamp01(since / hitBars)) : 1;
-      ctx.beginPath(); ctx.arc(x, my, (isLiq ? 9 : 8) * popIn, 0, Math.PI * 2);
+      ctx.beginPath(); ctx.arc(x, my, 8, 0, Math.PI * 2);
       ctx.fillStyle = isLiq ? V.neg : (e.buy ? V.pos : V.neg); ctx.fill();
-      // Liquidations get a bright white ring so they stand out from ordinary fills.
-      ctx.lineWidth = isLiq ? 2 : 1.5; ctx.strokeStyle = isLiq ? '#fff' : V.bgBase; ctx.stroke();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = V.bgBase; ctx.stroke();
       ctx.fillStyle = '#fff'; ctx.font = `700 9px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(isLiq ? 'L' : (e.buy ? 'B' : 'S'), x, my + 0.5);
       ctx.textBaseline = 'alphabetic';
       ctx.globalAlpha = 1;
       // the freshest fill still inside its label window owns the pop-up
       if (since <= labelBars && (!active || eIdx > idxAtTime(cs, active.e.t))) {
-        // ease in over the first 20%, hold, ease out over the last 30%
-        const lop = since < labelBars * 0.2 ? since / (labelBars * 0.2)
-          : since > labelBars * 0.7 ? clamp01((labelBars - since) / (labelBars * 0.3)) : 1;
-        active = { x, my, e, op: lop * edge };
+        // springs out of the marker, holds, then fades and sinks back toward it
+        const inP = age / LABEL_IN_SEC, outP = clamp01((age - (LABEL_SEC - LABEL_OUT_SEC)) / LABEL_OUT_SEC);
+        const lop = easeOutCubic(inP) * (1 - easeOutCubic(outP));
+        const lscale = 1, lshift = 0; // a plain fade, no spring
+        active = { x, my, e, op: lop * edge, scale: lscale, shift: lshift };
       }
     }
     ctx.restore(); // end clip
@@ -528,7 +561,7 @@ export function TradeShareCard({ data, onClose }: Props) {
     // realized PnL booked by that fill (colored); entries (open/add) show the
     // size added. Never the raw notional, which read like a fake profit.
     if (active && active.op > 0.02) {
-      const { e, x, my, op } = active;
+      const { e, x, my, op, scale: lscale, shift } = active;
       const top = (e.label || (e.buy ? 'Buy' : 'Sell')).toUpperCase();
       const isExit = e.action === 'reduce' || e.action === 'close' || e.action === 'flip';
       const val = isExit
@@ -553,12 +586,42 @@ export function TradeShareCard({ data, onClose }: Props) {
       // Over the marker, or under it when there's no room above the chart.
       const flip = my - 16 - bh < cy0 - 6;
       const byl = flip ? my + 16 : my - 16 - bh;
+      // Scale about the tail's tip, so the bubble grows out of the marker, and sit a
+      // few pixels nearer it while it springs in / fades out.
+      const tipY = flip ? byl - 6 : byl + bh + 6;
+      ctx.save();
+      ctx.translate(x, tipY + (flip ? -shift : shift));
+      ctx.scale(lscale, lscale);
+      ctx.translate(-x, -tipY);
       ctx.globalAlpha = op;
-      roundRect(ctx, bx, byl, bw, bh, 8); ctx.fillStyle = V.bgMuted; ctx.fill();
-      ctx.strokeStyle = V.border; ctx.lineWidth = 1; ctx.stroke();
+      // Frosted glass: whatever is behind the bubble (candles, markers) shows through,
+      // blurred, under a light tint. Browsers without canvas filters get the old solid fill.
       const tailY = flip ? byl : byl + bh;
-      ctx.beginPath(); ctx.moveTo(x - 5, tailY); ctx.lineTo(x + 5, tailY); ctx.lineTo(x, tailY + (flip ? -6 : 6)); ctx.closePath();
-      ctx.fillStyle = V.bgMuted; ctx.fill();
+      const bubble = () => {
+        roundRect(ctx, bx, byl, bw, bh, 8);
+        ctx.moveTo(x - 5, tailY); ctx.lineTo(x, tailY + (flip ? -6 : 6)); ctx.lineTo(x + 5, tailY); ctx.closePath();
+      };
+      const canBlur = typeof ctx.filter === 'string';
+      if (canBlur) {
+        const pad = 14, sx = Math.max(0, (bx - pad) * SCALE), sy = Math.max(0, (byl - pad) * SCALE);
+        const sw = Math.min(ctx.canvas.width - sx, (bw + pad * 2) * SCALE), sh = Math.min(ctx.canvas.height - sy, (bh + pad * 2) * SCALE);
+        const buf = (glassBuf.current ??= document.createElement('canvas'));
+        if (sw > 0 && sh > 0) {
+          buf.width = sw; buf.height = sh;
+          buf.getContext('2d')?.drawImage(ctx.canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+          ctx.save();
+          bubble(); ctx.clip();
+          ctx.filter = `blur(${5 * SCALE}px)`;
+          ctx.drawImage(buf, sx / SCALE, sy / SCALE, sw / SCALE, sh / SCALE);
+          ctx.filter = 'none';
+          ctx.restore();
+        }
+      }
+      ctx.save();
+      ctx.globalAlpha = op * (canBlur ? 0.55 : 1);
+      bubble(); ctx.fillStyle = V.bgMuted; ctx.fill();
+      ctx.restore();
+      roundRect(ctx, bx, byl, bw, bh, 8); ctx.strokeStyle = V.border; ctx.lineWidth = 1; ctx.stroke();
       if (liqRows) {
         ctx.textAlign = 'left'; ctx.fillStyle = V.neg; ctx.font = `600 9px ${FONT}`; ctx.fillText(top, bx + 10, byl + 14);
         ctx.font = `500 11px ${FONT}`;
@@ -573,6 +636,7 @@ export function TradeShareCard({ data, onClose }: Props) {
         ctx.fillStyle = valColor; ctx.font = `600 12px ${FONT}`; ctx.fillText(val, bx + bw / 2, byl + 27);
       }
       ctx.textAlign = 'left'; ctx.globalAlpha = 1;
+      ctx.restore();
     }
 
     // ---- body card ----
