@@ -20,6 +20,7 @@ import { LiquidityCard } from '@/components/orderbook/LiquidityCard';
 import { LiquidityHistory } from '@/components/orderbook/LiquidityHistory';
 import { analytics, formatCompact, cn, impactBps, type OrderbookSnapshot, type OrderbookLevel, type OrderbookStats, type OrderbookCompare, type ImpactCurve } from '@/lib/api';
 import { CoinPicker } from '@/components/CoinPicker';
+import { InfoTip } from '@/components/InfoTip';
 import { StatCard as SharedStatCard } from '@/components/StatCard';
 import { useCurrentNetwork } from '@/hooks/useCurrentNetwork';
 
@@ -1696,99 +1697,137 @@ export default function OrderBookPage() {
   }, [book, compare]);
   const multi = comparing && activeVenues.length > 1;
 
+  // Headline figures for the masthead and the strip under it.
+  const sym = coin.replace(/-USD$/, '');
+  const mid = stats?.mid ?? null;
+  const bidD = stats?.bidDepth2pctUsd ?? 0, askD = stats?.askDepth2pctUsd ?? 0;
+  const bidShare = bidD + askD > 0 ? bidD / (bidD + askD) : null;
+  const lean = bidShare === null ? null : bidShare > 0.55 ? 'leaning to the bids' : bidShare < 0.45 ? 'leaning to the asks' : 'roughly balanced';
+  const cost100k = (() => {
+    if (!book || mid == null) return null;
+    const side = (sd: Side) => bulkBookBps(impact, mid, sd, 100_000) ?? simulateOrder(sd === 'buy' ? book.asks : book.bids, mid, sd, 100_000, 0).slipBps;
+    const b = side('buy'), a = side('sell');
+    return b != null && a != null ? b + a : null;
+  })();
+
   return (
-    <div className="w-full space-y-4 p-4 md:p-6">
-      {/* Header */}
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="page-title text-[var(--text-primary)]">
-          Order book
-        </h1>
-        <div className="flex items-center gap-2">
-          <CompareMenu enabled={enabled} onToggle={toggleVenue} />
-          <MarketSelector value={coin} onChange={setCoin} />
+    <div className="ob-note mx-auto w-full max-w-[1280px] px-4 py-6 md:px-8 md:py-10">
+      {/* Masthead */}
+      <header className="mb-2">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div className="max-w-[760px]">
+            <h1 className="text-[32px] font-medium leading-[1.1] tracking-tight text-[var(--text-primary)] md:text-[42px]">
+              The {sym} order book, live
+              <span className="ml-2 inline-block align-middle"><InfoTip label="About the order book" width={360}>
+                Every resting order on BULK for this market, rebuilt from BULK&apos;s public feed and refreshed every few seconds.
+                Depth counts bids and asks within ±2% of the mid. Cost to trade $100K is buying it and selling it straight back, against the mid, using BULK&apos;s own full-book impact curve where the shown levels run out.
+              </InfoTip></span>
+            </h1>
+            <p className="mt-3 text-[16px] leading-relaxed text-[var(--text-secondary)] [&_b]:font-medium [&_b]:text-[var(--text-primary)]">
+              {book && mid != null
+                ? <>Mid <b>${formatPrice(mid)}</b>, spread <b>{formatBps(stats?.spreadBps)} bps</b>. <b>${formatCompact(bidD)}</b> of bids and <b>${formatCompact(askD)}</b> of asks rest within 2% of the price{lean ? <>, {lean}</> : null}.</>
+                : 'Depth, the live ladder, and what it costs to trade size on BULK.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 lg:shrink-0">
+            <CompareMenu enabled={enabled} onToggle={toggleVenue} />
+            <MarketSelector value={coin} onChange={setCoin} />
+          </div>
         </div>
+        {book && (
+          <div className="mt-8 grid grid-cols-2 gap-y-6 border-t border-[var(--border-color)] pt-6 lg:grid-cols-4">
+            {([
+              ['Mid price', mid != null ? `$${formatPrice(mid)}` : '—', stats?.bestBid && stats?.bestAsk ? `Bid ${formatPrice(stats.bestBid.px)}, ask ${formatPrice(stats.bestAsk.px)}` : 'Book midpoint'],
+              ['Spread', `${formatBps(stats?.spreadBps)} bps`, stats?.spreadAbs != null ? `$${stats.spreadAbs.toFixed(4)} wide` : 'Best ask over best bid'],
+              ['Depth within ±2%', `$${formatCompact(bidD + askD)}`, bidShare !== null ? `${Math.round(bidShare * 100)}% bids, ${Math.round((1 - bidShare) * 100)}% asks` : 'Both sides'],
+              ['Cost to trade $100K', cost100k != null ? `${formatBps(cost100k)} bps` : '—', 'Buy and sell back, before fees'],
+            ] as const).map(([k, v, h], n) => (
+              <div key={k} className={cn('min-w-0 lg:px-6', n % 2 === 1 && 'pl-6 max-lg:border-l max-lg:border-[var(--border-color)]', n > 0 && 'lg:border-l lg:border-[var(--border-color)]', n === 0 && 'lg:pl-0')}>
+                <div className="text-[13px] leading-snug text-[var(--text-secondary)] lg:truncate">{k}</div>
+                <div className="mt-1 text-[24px] font-medium leading-tight tabular-nums tracking-tight text-[var(--text-primary)] md:text-[28px] lg:truncate">{v}</div>
+                <div className="mt-1 text-[12px] leading-snug text-[var(--text-tertiary)] lg:truncate">{h}</div>
+              </div>
+            ))}
+          </div>
+        )}
       </header>
 
       {error && !initialLoading && (
-        <div className="rounded-[var(--radius-sm)] border px-4 py-2 text-sm" style={{ borderColor: 'rgb(var(--neg-rgb) / 0.3)', backgroundColor: 'rgb(var(--neg-rgb) / 0.1)', color: 'var(--neg)' }}>
+        <div className="my-4 rounded-[var(--radius-sm)] border px-4 py-2 text-sm" style={{ borderColor: 'rgb(var(--neg-rgb) / 0.3)', backgroundColor: 'rgb(var(--neg-rgb) / 0.1)', color: 'var(--neg)' }}>
           {error}
         </div>
       )}
 
-      {/* Depth chart + order book */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="h-[300px] lg:col-span-7 lg:h-[560px]">
-          {initialLoading || !book ? (
-            <div className="glass-card flex h-full items-center justify-center">
-              {initialLoading ? (
-                <div className="h-7 w-7 animate-spin rounded-full border-b-2 border-[var(--role-chrome)]" />
-              ) : (
-                <span className="text-sm text-[var(--role-content-subtle)]">No depth data.</span>
-              )}
-            </div>
-          ) : multi ? (
-            <LazySection minHeight={420}><MultiVenueDepthPanel venues={activeVenues} /></LazySection>
-          ) : (
-            <DepthChartPanel book={book} mid={stats?.mid ?? null} />
-          )}
+      <NoteSection title="The book right now"
+        lead={multi ? <>BULK against the venues you turned on, at the same distance from each venue&apos;s own mid.</> : <>Cumulative depth on each side of the mid, and the top 20 levels of the ladder. Updates every few seconds.</>}>
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+          <div className="h-[300px] lg:col-span-7 lg:h-[560px]">
+            {initialLoading || !book ? (
+              <div className="flex h-full items-center justify-center">
+                {initialLoading ? <div className="h-7 w-7 animate-spin rounded-full border-b-2 border-[var(--role-chrome)]" /> : <span className="text-sm text-[var(--role-content-subtle)]">No depth data.</span>}
+              </div>
+            ) : multi ? (
+              <LazySection minHeight={420}><MultiVenueDepthPanel venues={activeVenues} /></LazySection>
+            ) : (
+              <DepthChartPanel book={book} mid={stats?.mid ?? null} />
+            )}
+          </div>
+          <div className="h-[560px] lg:col-span-5">
+            {initialLoading ? <div className="h-full animate-pulse rounded-xl bg-[var(--bg-muted)]" /> : book ? <OrderBookPanel book={book} levels={20} /> : (
+              <div className="flex h-full items-center justify-center text-sm text-[var(--role-content-subtle)]">No order book data.</div>
+            )}
+          </div>
         </div>
-        <div className="h-[560px] lg:col-span-5">
-          {initialLoading ? (
-            <div className="glass-card h-full animate-pulse" />
-          ) : book ? (
-            <OrderBookPanel book={book} levels={20} />
-          ) : (
-            <div className="glass-card flex h-full items-center justify-center text-sm text-[var(--role-content-subtle)]">
-              No order book data.
-            </div>
-          )}
-        </div>
-      </div>
+      </NoteSection>
 
-      {/* The book at a glance, shareable: spread, mark vs oracle, depth, spread at size */}
-      {book && <LiquidityCard coin={coin} book={book} impact={impact} />}
-      <LazySection minHeight={520}><LiquidityHistory coin={coin} /></LazySection>
+      {book && (
+        <NoteSection title="Spread at every size" lead={<>What a round trip costs as the size grows, with the best bid and ask, mark against the oracle, and depth on each side.</>}>
+          <LiquidityCard coin={coin} book={book} impact={impact} />
+        </NoteSection>
+      )}
 
-      {/* Stat cards (until the first book arrives) */}
-      {!book && <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <StatCard label="Mid price" value={stats?.mid != null ? `$${formatPrice(stats.mid)}` : '-'} sub="Book midpoint" />
-        <StatCard label="Spread" value={formatBps(stats?.spreadBps)} unit="bps" sub={stats?.spreadAbs != null ? `$${stats.spreadAbs.toFixed(4)}` : undefined} />
-        <StatCard label="Best bid" value={stats?.bestBid ? `$${formatPrice(stats.bestBid.px)}` : '-'} sub={stats?.bestBid ? `${formatSize(stats.bestBid.sz)}${stats.bestBid.n ? `, ${stats.bestBid.n} orders` : ''}` : undefined} accent="bid" />
-        <StatCard label="Best ask" value={stats?.bestAsk ? `$${formatPrice(stats.bestAsk.px)}` : '-'} sub={stats?.bestAsk ? `${formatSize(stats.bestAsk.sz)}${stats.bestAsk.n ? `, ${stats.bestAsk.n} orders` : ''}` : undefined} accent="ask" />
-        <StatCard label="Bid depth" value={stats ? `$${formatCompact(stats.bidDepth2pctUsd)}` : '-'} sub="±2% of mid" accent="bid" />
-        <StatCard label="Ask depth" value={stats ? `$${formatCompact(stats.askDepth2pctUsd)}` : '-'} sub="±2% of mid" accent="ask" />
-      </div>}
+      <NoteSection title="How the book has changed" className="ob-history"
+        lead={<>Cost to trade, spread and depth for {sym}, recorded every 5 minutes, and the cost of a $100K round trip by hour of day.</>}
+        note={<>Cost to trade is a round trip, buying and selling the size at once, against the mid price. Depth is both sides within ±2%. Recorded every 5 minutes from BULK&apos;s own book.</>}>
+        <LazySection minHeight={520}><LiquidityHistory coin={coin} /></LazySection>
+      </NoteSection>
 
-      {/* Execution & liquidity: cost-to-trade calculator · two-sided depth +
-          slippage ladder · cost-by-size curve. */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="lg:col-span-4 lg:h-[520px]">
-          {initialLoading || !book ? (
-            <div className="glass-card h-[520px] animate-pulse lg:h-full" />
-          ) : (
-            <SizeSimPanel book={book} mid={stats?.mid ?? null} impact={impact} />
-          )}
+      <NoteSection title="Trading size"
+        lead={<>Simulate a market order, see resting liquidity next to the mid and the slippage at each size, and how impact grows into the millions.</>}>
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+          <div className="lg:col-span-4 lg:h-[520px]">
+            {initialLoading || !book ? <div className="h-[520px] animate-pulse rounded-xl bg-[var(--bg-muted)] lg:h-full" /> : <SizeSimPanel book={book} mid={stats?.mid ?? null} impact={impact} />}
+          </div>
+          <div className="lg:col-span-4 lg:h-[520px]">
+            {initialLoading || !book ? <div className="h-[520px] animate-pulse rounded-xl bg-[var(--bg-muted)] lg:h-full" /> : <TwoSidedDepthPanel book={book} mid={stats?.mid ?? null} impact={impact} />}
+          </div>
+          <div className="h-[320px] lg:col-span-4 lg:h-[520px]">
+            {initialLoading || !book ? <div className="h-full animate-pulse rounded-xl bg-[var(--bg-muted)]" /> : multi ? <MultiVenueImpactPanel venues={activeVenues} /> : <ImpactCurvePanel book={book} mid={stats?.mid ?? null} impact={impact} />}
+          </div>
         </div>
-        <div className="lg:col-span-4 lg:h-[520px]">
-          {initialLoading || !book ? (
-            <div className="glass-card h-[520px] animate-pulse lg:h-full" />
-          ) : (
-            <TwoSidedDepthPanel book={book} mid={stats?.mid ?? null} impact={impact} />
-          )}
-        </div>
-        <div className="h-[320px] lg:col-span-4 lg:h-[520px]">
-          {initialLoading || !book ? (
-            <div className="glass-card h-full animate-pulse" />
-          ) : multi ? (
-            <MultiVenueImpactPanel venues={activeVenues} />
-          ) : (
-            <ImpactCurvePanel book={book} mid={stats?.mid ?? null} impact={impact} />
-          )}
-        </div>
-      </div>
+      </NoteSection>
 
-      {/* Cross-exchange liquidity table — shown below the charts while comparing. */}
-      {multi && book && <CompareLiquidityTable book={book} compare={compare} base={coin.replace('-USD', '')} />}
+      {multi && book && (
+        <NoteSection title="Against other venues" lead={<>Slippage for the same order sizes on BULK and on each venue you turned on.</>}>
+          <CompareLiquidityTable book={book} compare={compare} base={sym} />
+        </NoteSection>
+      )}
     </div>
+  );
+}
+
+/** One section of the note: a big title (method behind the (i)), a sentence, then the content. */
+function NoteSection({ title, lead, note, className, children }: { title: React.ReactNode; lead?: React.ReactNode; note?: React.ReactNode; className?: string; children: React.ReactNode }) {
+  return (
+    <section className={cn('border-t border-[var(--border-color)] py-10', className)}>
+      <div className="mb-6 max-w-[820px]">
+        <h2 className="text-[24px] font-medium leading-[1.15] tracking-tight text-[var(--text-primary)] md:text-[30px]">
+          {title}
+          {note && <span className="ml-2 inline-block align-middle"><InfoTip label="How this is measured" width={340}>{note}</InfoTip></span>}
+        </h2>
+        {lead && <p className="mt-2.5 text-[15px] leading-relaxed text-[var(--text-secondary)]">{lead}</p>}
+      </div>
+      {children}
+    </section>
   );
 }

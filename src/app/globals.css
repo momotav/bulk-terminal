@@ -1345,3 +1345,12 @@ html.light .trade-cta {
 
 /* "+" menu: the open windows an item would connect to, outlined while it is hovered. */
 .ws-link-target { outline: 1.5px dashed rgb(243 182 91 / 0.85); outline-offset: 4px; box-shadow: 0 0 0 6px rgb(243 182 91 / 0.08), 0 8px 28px rgb(0 0 0 / 0.25); transition: outline-color 200ms ease, box-shadow 200ms ease; }
+
+/* Order book page, laid out like the Liquidity research note: sections instead of boxed
+   panels. The section titles stand in for each panel's own small title. */
+.ob-note .glass-card { background-color: transparent; background-image: none; border: 0; border-radius: 0; }
+.ob-note .panel-header { padding-left: 0; padding-right: 0; }
+.ob-note .panel-header .panel-title, .ob-note .panel-header .t-caption { display: none; }
+.ob-note .panel-header:has(> :only-child:empty) { display: none; }
+.ob-note .ob-history .glass-card { padding: 0; }
+.ob-note .ob-history h2.panel-title { display: none; }
