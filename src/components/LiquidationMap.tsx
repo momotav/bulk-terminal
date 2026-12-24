@@ -344,7 +344,7 @@ function HeatmapCandles({ gridL, gridS, pRows, pMin, pMax, peak, candles, price,
         <div ref={wrapRef} className="absolute inset-0 z-10" />
         {tip && (
           <div
-            className="pointer-events-none absolute z-20 rounded-lg border border-[var(--role-line)] bg-[var(--bg-overlay)] px-2.5 py-1.5 text-[11px] shadow-lg backdrop-blur-md"
+            className="glass-tooltip pointer-events-none absolute z-20 rounded-lg border border-[var(--role-line)] bg-[var(--bg-overlay)] px-2.5 py-1.5 text-[11px] shadow-lg backdrop-blur-md"
             style={{ left: Math.min(tip.left + 12, (wrapRef.current?.clientWidth || 300) - 150), top: Math.max(4, tip.top - 60) }}
           >
             <div className="mb-1 text-[var(--role-content-subtle)]">{tip.timeLabel}</div>
@@ -568,7 +568,7 @@ function ProfileChart({ profile, price, denom, coin }: {
     <div ref={wrapRef} className="relative h-full w-full cursor-crosshair select-none" style={{ touchAction: 'none' }}>
       <canvas ref={canvasRef} className="absolute inset-0" />
       {tip && (
-        <div className="pointer-events-none absolute z-20 rounded-lg border border-[var(--role-line)] bg-[var(--bg-overlay)] px-2.5 py-1.5 text-[11px] shadow-lg backdrop-blur-md"
+        <div className="glass-tooltip pointer-events-none absolute z-20 rounded-lg border border-[var(--role-line)] bg-[var(--bg-overlay)] px-2.5 py-1.5 text-[11px] shadow-lg backdrop-blur-md"
           style={{ left: Math.min(tip.left + 12, (wrapRef.current?.clientWidth || 300) - 150), top: Math.max(4, tip.top - 58) }}>
           <div className="mb-1 text-[var(--role-content-subtle)]">{tip.priceLabel}</div>
           <div className="flex items-center justify-between gap-4">

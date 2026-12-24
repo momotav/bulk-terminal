@@ -219,8 +219,10 @@ export function TradeCandlePanel({ symbol, side, avgEntry, liqPrice, markPrice, 
   const plotted = useMemo(
     () => clampWicks(uniqueBars((candles ?? []).filter((c) =>
       Number.isFinite(c.o) && c.o > 0 && Number.isFinite(c.h) && c.h > 0 &&
-      Number.isFinite(c.l) && c.l > 0 && Number.isFinite(c.c) && c.c > 0))),
-    [candles],
+      Number.isFinite(c.l) && c.l > 0 && Number.isFinite(c.c) && c.c > 0)),
+      // The trader's own fills are real prints: their wicks always stay.
+      events.map((e) => ({ t: e.t, price: e.price }))),
+    [candles, events],
   );
   plottedRef.current = plotted;
   histStartRef.current = histStart;

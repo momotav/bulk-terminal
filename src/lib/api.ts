@@ -127,6 +127,8 @@ export interface HierarchyResponse {
   kind: 'MasterEOA' | 'SubAccount' | 'Unknown';
   parent?: string;
   subAccounts: HierarchySubAccountRef[];
+  /** BULK v1.0.35: isolated-margin accounts, each with its market and owning account. */
+  isoAccounts?: { pubkey: string; symbol: string; parent: string }[];
   multisigAccounts: string[];
   resolvedAt: number;
   // Per-pubkey financial summary keyed by pubkey. Includes the queried
@@ -174,6 +176,10 @@ export interface WalletFunding {
   net: number;
   bySymbol: Record<string, number>;
   recent: { timestamp: number; symbol: string; payment: number; fundingRate: number; size: number }[];
+  /** Every payment summed per hour: [hourMs, payment]. */
+  hourly?: [number, number][];
+  /** Oldest payment BULK returned (it trims very busy wallets). */
+  oldest?: number | null;
 }
 
 export interface ActivityResponse {
@@ -816,6 +822,60 @@ export type BulkLeaderboardRankResponse =
     };
 
 // Analytics API
+export interface DepthLive {
+  symbol: string; t: number; mid: number; bestBid: number; bestAsk: number; spread: number;
+  bands: Record<'10' | '25' | '50' | '100', { bid: number; ask: number; total: number }>;
+  profile: { bp: number; bid: number; ask: number }[];
+}
+export interface BookWall {
+  id: string; symbol: string; side: 'bid' | 'ask'; px: number;
+  usd: number; peakUsd: number; distBps: number;
+  firstSeen: number; lastSeen: number;
+  status: 'live' | 'filled' | 'pulled'; endedAt?: number;
+}
+export interface ExecRoll {
+  orders: number; usd: number;
+  /** Share of market orders filled entirely at (or better than) the best price shown just before them. */
+  atShown: number | null;
+  /** Share filled better than shown. */
+  better: number | null;
+  /** Average slippage vs the shown price, bps (negative = better than shown). */
+  avgSlip: number | null;
+  p95Slip: number | null;
+  /** Median time the best bid/ask stayed unchanged, ms. */
+  quoteLifeMs: number | null;
+}
+export interface ExecutionQuality {
+  days: number; since: number; firstHour: number | null;
+  all: ExecRoll;
+  markets: (ExecRoll & { symbol: string; group: LiquidityGroup })[];
+  daily: (ExecRoll & { day: number })[];
+}
+export type LiquidityGroup = 'majors' | 'alts' | 'stocks';
+export type DepthBand = '10' | '25' | '50' | '100';
+export interface LiquidityMarket {
+  symbol: string; group: LiquidityGroup; mid: number | null;
+  /** Spread and round-trip cost to trade $10K/$100K/$1M, in bps (latest 5-min snapshot). */
+  spread: number | null; c10k: number | null; c100k: number | null; c1m: number | null;
+  /** USD resting within ±N bp of the mid, from BULK's full-book impact curve. */
+  depth: Record<DepthBand, { bid: number; ask: number; total: number }> | null;
+}
+export interface LiquidityDay {
+  day: number; symbol: string; group: LiquidityGroup; n: number;
+  spread: number | null; c10k: number | null; c100k: number | null; c1m: number | null;
+  d10: number | null; d25: number | null; d50: number | null; d100: number | null;
+  /** Depth within ±2% on each side (daily average), for which way the book leans. */
+  bid2: number | null; ask2: number | null;
+}
+export interface LiquidityOverview {
+  days: number;
+  coverage: { first: number | null; firstBands: number | null; last: number | null };
+  markets: LiquidityMarket[];
+  daily: LiquidityDay[];
+  byHour: { symbol: string; group: LiquidityGroup; hour: number; c100k: number | null; spread: number | null; d25: number | null }[];
+  /** Last 14 days by New York session: US hours (Mon–Fri 9:30–16:00), weeknights, weekends. */
+  bySession: { symbol: string; group: LiquidityGroup; session: 'open' | 'night' | 'weekend'; n: number; c100k: number | null; spread: number | null; d25: number | null }[];
+}
 export type FlowKind = 'new_longs' | 'short_covering' | 'new_shorts' | 'longs_closing' | 'quiet';
 export interface FlowRow {
   symbol: string; buyUsd: number; sellUsd: number; buys: number; sells: number;
@@ -1260,6 +1320,18 @@ export const analytics = {
   // ============ NEW: REGIME & SENTIMENT ============
 
   // Live market regime data
+  /** One market's book right now: spread, depth per band and side, and a depth profile. */
+  async getDepthLive(coin: string): Promise<DepthLive> {
+    return request(`/api/analytics/depth-live/${encodeURIComponent(coin)}`);
+  },
+  /** Big resting orders near the price, live, and the latest ones that were filled or pulled. */
+  async getWalls(): Promise<{ live: BookWall[]; ended: BookWall[] }> {
+    return request('/api/analytics/walls');
+  },
+  /** Every market's regime changes over the last `hours`, and since when each holds its current one. */
+  async getRegimeChanges(hours = 24): Promise<{ hours: number; changes: { symbol: string; t: number; regime: number; prev: number; vol: number | null }[]; since: Record<string, number> }> {
+    return request(`/api/analytics/regime-changes?hours=${hours}`);
+  },
   async getRegimeData(): Promise<{
     timestamp: number;
     aggregateRegime: number;
@@ -1309,6 +1381,14 @@ export const analytics = {
 
   // Mark over oracle per market: live, plus hourly averages since collection began.
   /** Spread, depth and round-trip cost at size over time, plus cost by UTC hour. */
+  /** Do traders get the price they see? Every BULK market order scored against the best price shown just before it. */
+  async getExecution(days = 1): Promise<ExecutionQuality> {
+    return request(`/api/analytics/execution?days=${days}`);
+  },
+  /** The Liquidity page in one call: every market now (spread, cost at size, depth bands), daily history and the hour-of-day profile. */
+  async getLiquidityOverview(days = 30): Promise<LiquidityOverview> {
+    return request(`/api/analytics/liquidity-overview?days=${days}`);
+  },
   async getLiquidityHistory(symbol: string, days = 7): Promise<{ symbol: string; days: number;
     series: { t: number; mid: number | null; spread: number | null; bidDepth: number | null; askDepth: number | null; c10k: number | null; c100k: number | null; c1m: number | null }[];
     byHour: { hour: number; c100k: number | null; spread: number | null; depth: number | null }[] }> {
@@ -1676,7 +1756,7 @@ export const wallet = {
   async getClosedPositions(
     address: string,
     opts: { symbol?: string; limit?: number } = {}
-  ): Promise<{ positions: ClosedPosition[] }> {
+  ): Promise<{ positions: ClosedPosition[]; partial?: boolean; oldestClosedAt?: number | null }> {
     const params = new URLSearchParams();
     if (opts.symbol) params.set('symbol', opts.symbol);
     if (opts.limit) params.set('limit', String(opts.limit));

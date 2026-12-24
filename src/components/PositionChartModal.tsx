@@ -229,8 +229,10 @@ export function PositionChartModal({ position, onClose }: Props) {
             Number.isFinite(c.l) && c.l > 0 &&
             Number.isFinite(c.c) && c.c > 0,
         ),
+        // The trader's own fills are real prints: their wicks always stay.
+        (fills ?? []).map((f) => ({ t: f.timestamp, price: f.price })),
       ),
-    [candles],
+    [candles, fills],
   );
   // Close on Esc — small UX nicety. Streamers using the keyboard expect this.
   useEffect(() => {
@@ -387,6 +389,7 @@ export function PositionChartModal({ position, onClose }: Props) {
         {
           side: position.side, size: position.size, openPrice: position.entryPrice, closePrice: position.closePrice,
           openedAt: position.openedAt, closedAt: position.closedAt, realizedPnl: position.realizedPnl, liquidated: position.liquidated,
+          grossPnl: position.realizedPnl - (position.fees || 0) - (position.funding || 0),
         },
         position.symbol,
         fills.filter((f) => f.timestamp <= position.closedAt + 2000),
@@ -432,7 +435,9 @@ export function PositionChartModal({ position, onClose }: Props) {
       // A long opens with a buy and closes with a sell; a short is the mirror.
       return [
         { key: 'open', timeSec: Math.floor(position.openedAt / 1000), price: first?.price || position.entryPrice, isBuy: isLong },
-        { key: 'close', timeSec: Math.floor(position.closedAt / 1000), price: (currentPositionFills.length > 1 ? last?.price : 0) || position.closePrice, isBuy: !isLong },
+        // The close marker sits on the Close line (the average close): the closing fills
+        // all land on the candle wick, which is no longer trimmed away.
+        { key: 'close', timeSec: Math.floor(position.closedAt / 1000), price: position.closePrice || last?.price || 0, isBuy: !isLong },
       ];
     }
     // Live: only the open marker, at the start of the current position segment.
@@ -606,8 +611,12 @@ export function PositionChartModal({ position, onClose }: Props) {
     // Convert BULK kline shape to lightweight-charts CandlestickData.
     // BULK uses ms timestamps; lightweight-charts expects seconds (Unix).
     // plottedCandles has already dropped the empty no-trade filler candles.
-    const data: (CandlestickData | WhitespaceData)[] = plottedCandles.map((c) => ({
-      time: Math.floor(c.t / 1000) as UTCTimestamp,
+    // One bar per second-timestamp, ascending: BULK sometimes returns the newest candle
+    // twice, and lightweight-charts throws on a repeated time (it took the whole page down).
+    const bySec = new Map<number, Candle>();
+    for (const c of plottedCandles) bySec.set(Math.floor(c.t / 1000), c);
+    const data: (CandlestickData | WhitespaceData)[] = [...bySec.entries()].sort((a, b) => a[0] - b[0]).map(([t, c]) => ({
+      time: t as UTCTimestamp,
       open: c.o,
       high: c.h,
       low: c.l,
@@ -977,10 +986,11 @@ export function PositionChartModal({ position, onClose }: Props) {
                   <>
                     {' · '}
                     {/* BULK can report open time = close time; show the range only when it's real. */}
-                    {position.closedAt - position.openedAt > 60_000 && <>{new Date(position.openedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}{' → '}</>}
-                    {new Date(position.closedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}
+                    {/* UTC, like the chart's time axis, so the header and the candles agree. */}
+                    {position.closedAt - position.openedAt > 60_000 && <>{new Date(position.openedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC' })}{' to '}</>}
+                    {new Date(position.closedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC' })} UTC
                   </>
-                ) : ' · open now'}
+                ) : '· open now'}
               </div>
             </div>
           </div>
@@ -1155,7 +1165,7 @@ export function PositionChartModal({ position, onClose }: Props) {
             {error && <span className="text-bulk-red">{error}</span>}
             {!loading && !error && candles && (
               <span>
-                <span className="font-mono">{plottedCandles.length}</span> candles
+                <span className="">{plottedCandles.length}</span> candles
                 {/* Three states for fills, distinct from candles loading:
                     - null  → still fetching (no badge, avoid layout flicker)
                     - []    → loaded but empty (show subtle "no fills" hint
@@ -1171,7 +1181,7 @@ export function PositionChartModal({ position, onClose }: Props) {
                 ) : (
                   <>
                     {' · '}
-                    <span className="font-mono">{currentPositionFills.length}</span> fill
+                    <span className="">{currentPositionFills.length}</span> fill
                     {currentPositionFills.length === 1 ? '' : 's'}
                   </>
                 )}

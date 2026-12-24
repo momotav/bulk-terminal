@@ -9,7 +9,7 @@ import { useSyncExternalStore } from 'react';
 import type { Side } from '@/lib/portfolioMargin';
 
 export interface BasketLeg { coin: string; side: Side; weight: number }
-export type WinKind = 'chart' | 'basket' | 'book' | 'wallet' | 'pair' | 'calc' | 'tape' | 'funding';
+export type WinKind = 'chart' | 'basket' | 'book' | 'wallet' | 'pair' | 'calc' | 'tape' | 'funding' | 'depth' | 'walls' | 'regime';
 export interface Win {
   id: string;
   kind: WinKind;
@@ -23,6 +23,8 @@ export interface Win {
   popped?: boolean;
   /** Chart windows: the market's order book is attached on the right, inside the window. */
   book?: boolean;
+  /** Chart windows: the market's depth meter is attached on the right (shares the side panel with the book). */
+  depth?: boolean;
   /** Pair chart: the second market (the line is coin / coin2). */
   coin2?: string;
   /** Wallet watch: the wallet shown. */
@@ -32,6 +34,7 @@ export interface Win {
 /** Default sizes for the tool windows. */
 const TOOL_SIZE: Record<Exclude<WinKind, 'chart' | 'basket' | 'book'>, [number, number]> = {
   wallet: [440, 640], pair: [560, 380], calc: [360, 520], tape: [500, 560], funding: [420, 560],
+  depth: [400, 520], walls: [480, 580], regime: [440, 600],
 };
 export interface DockState {
   windows: Win[];
@@ -177,7 +180,7 @@ export const dock = {
   // Tools (wallet watch, pair chart, calculator, live tape, funding board)
   /** Open a tool window; one per kind (+ market or wallet), so asking again brings it forward. */
   openTool(kind: Exclude<WinKind, 'chart' | 'basket' | 'book'>, opts: { coin?: string; coin2?: string; address?: string } = {}) {
-    const id = kind === 'pair' ? `pair-${opts.coin}-${opts.coin2}` : kind === 'wallet' ? `wallet-${opts.address ?? 'new'}` : kind;
+    const id = kind === 'pair' ? `pair-${opts.coin}-${opts.coin2}` : kind === 'wallet' ? `wallet-${opts.address ?? 'new'}` : kind === 'depth' ? `depth-${opts.coin ?? 'BTC'}` : kind;
     set((s) => {
       const have = s.windows.find((w) => w.id === id);
       if (have) return { windows: s.windows.map((w) => (w.id === id ? { ...w, min: false, z: topZ(s.windows) + 1 } : w)) };
@@ -194,9 +197,9 @@ export const dock = {
   toggleBook: (chartId: string) => set((s) => {
     const c = s.windows.find((w) => w.id === chartId);
     if (!c || c.kind !== 'chart') return {};
-    if (c.book) return { windows: s.windows.map((w) => (w.id === chartId ? { ...w, book: false, w: Math.max(300, w.w - BOOK_W) } : w)) };
+    if (c.book) return { windows: s.windows.map((w) => (w.id === chartId ? { ...w, book: false, w: w.depth ? w.w : Math.max(300, w.w - BOOK_W) } : w)) };
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-    const grow = Math.min(c.w + BOOK_W, vw - 16);
+    const grow = c.depth ? c.w : Math.min(c.w + BOOK_W, vw - 16);
     return {
       windows: s.windows
         .filter((w) => !(w.kind === 'book' && w.coin === c.coin))
@@ -211,7 +214,7 @@ export const dock = {
     const cw = Math.max(300, c.w - BOOK_W);
     const x = c.x + cw + 12 + BOOK_FLOAT_W <= vw - 8 ? c.x + cw + 12 : Math.max(8, c.x + cw - BOOK_FLOAT_W - 24);
     const book: Win = { id: `book-${c.coin}`, kind: 'book', coin: c.coin, interval: c.interval, x, y: c.y + (x < c.x + cw ? 24 : 0), w: BOOK_FLOAT_W, h: c.h, z: topZ(s.windows) + 1, min: false, max: false };
-    return { windows: [...s.windows.filter((w) => w.id !== book.id).map((w) => (w.id === chartId ? { ...w, book: false, w: cw } : w)), book] };
+    return { windows: [...s.windows.filter((w) => w.id !== book.id).map((w) => (w.id === chartId ? { ...w, book: false, w: w.depth ? w.w : cw } : w)), book] };
   }),
   /** Snap a floating book back into its market's chart (opening the chart if needed). */
   attachBook: (bookId: string) => {
@@ -222,6 +225,43 @@ export const dock = {
     if (c && !c.book) dock.toggleBook(c.id);
     else set((s) => ({ windows: s.windows.filter((w) => w.id !== bookId) }));
   },
+  // Depth meters
+  /** Show or hide the depth meter in a chart's side panel. A floating meter of the same market snaps in. */
+  toggleDepth: (chartId: string) => set((s) => {
+    const c = s.windows.find((w) => w.id === chartId);
+    if (!c || c.kind !== 'chart') return {};
+    if (c.depth) return { windows: s.windows.map((w) => (w.id === chartId ? { ...w, depth: false, w: w.book ? w.w : Math.max(300, w.w - BOOK_W) } : w)) };
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const grow = c.book ? c.w : Math.min(c.w + BOOK_W, vw - 16);
+    return {
+      windows: s.windows
+        .filter((w) => !(w.kind === 'depth' && w.coin === c.coin))
+        // Tall enough for the whole meter, depth curve included.
+        .map((w) => {
+          if (w.id !== chartId) return w;
+          const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+          const h = Math.min(Math.max(w.h, 560), vh - 96);
+          return { ...w, depth: true, w: grow, h, x: Math.min(w.x, vw - grow - 8), y: Math.min(w.y, Math.max(72, vh - h - 16)) };
+        }),
+    };
+  }),
+  /** Pull a chart's depth meter out into its own window, next to the chart. */
+  detachDepth: (chartId: string) => {
+    const c = state.windows.find((w) => w.id === chartId);
+    if (!c?.depth || !c.coin) return;
+    dock.toggleDepth(chartId);
+    dock.openTool('depth', { coin: c.coin });
+  },
+  /** Snap a floating depth meter into its market's chart (opening the chart if needed). */
+  attachDepth: (winId: string) => {
+    const d = state.windows.find((w) => w.id === winId);
+    if (!d?.coin) return;
+    if (!state.windows.some((w) => w.kind === 'chart' && w.coin === d.coin)) dock.openChart(d.coin);
+    const c = state.windows.find((w) => w.kind === 'chart' && w.coin === d.coin);
+    if (c && !c.depth) dock.toggleDepth(c.id);
+    else set((s) => ({ windows: s.windows.filter((w) => w.id !== winId) }));
+  },
+
   /** Open a market's book on its own (from the "+" menu). */
   openBook(coin: string) {
     const c = coin.replace(/-USD$/i, '').toUpperCase();

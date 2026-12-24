@@ -329,7 +329,7 @@ export default function ExplorerPage() {
                 permanent footer caption. */}
             <span className="group relative inline-flex">
               <Info className="h-3.5 w-3.5 cursor-help text-[var(--role-content-subtle)] transition-colors hover:text-[var(--role-content-muted)]" />
-              <span className="pointer-events-none absolute right-0 top-full z-20 mt-1.5 hidden whitespace-nowrap rounded-md border border-[var(--role-line)] bg-[var(--bg-overlay)] px-2.5 py-1.5 text-[11px] text-[var(--role-content-muted)] shadow-lg backdrop-blur-sm group-hover:block">
+              <span className="glass-tooltip pointer-events-none absolute right-0 top-full z-20 mt-1.5 hidden whitespace-nowrap rounded-md border border-[var(--role-line)] bg-[var(--bg-overlay)] px-2.5 py-1.5 text-[11px] text-[var(--role-content-muted)] shadow-lg backdrop-blur-sm group-hover:block">
                 {metricLabel} per block · newest on the right
               </span>
             </span>
@@ -508,7 +508,7 @@ function ActivityTooltip({ active, payload, metricLabel, metric }: {
   if (!active || !payload || !payload.length || !metric) return null;
   const d = payload[0].payload;
   return (
-    <div className="rounded-md border border-[var(--role-line)] bg-[var(--bg-overlay)] px-2.5 py-1.5 text-[11px] shadow-lg backdrop-blur-sm">
+    <div className="glass-tooltip rounded-md border border-[var(--role-line)] bg-[var(--bg-overlay)] px-2.5 py-1.5 text-[11px] shadow-lg backdrop-blur-sm">
       <div className="font-mono tabular-nums text-[var(--role-content-muted)]">Round {Number(d.round).toLocaleString()}</div>
       <div className="mt-0.5 tabular-nums text-[var(--role-content)]">
         {metricLabel}: <span className="font-medium">{Math.round(d[metric])}</span>

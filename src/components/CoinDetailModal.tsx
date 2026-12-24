@@ -573,7 +573,7 @@ export function CoinDetailModal({ ticker, onClose }: { ticker: BulkTicker | null
                       >
                         {isBuy ? 'B' : 'S'}
                       </div>
-                      <div className="pointer-events-none absolute bottom-[calc(100%+6px)] left-1/2 -translate-x-1/2 whitespace-nowrap rounded-lg border border-[var(--role-line)] bg-[var(--role-surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--role-content)] opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
+                      <div className="glass-tooltip pointer-events-none absolute bottom-[calc(100%+6px)] left-1/2 -translate-x-1/2 whitespace-nowrap rounded-lg border border-[var(--role-line)] bg-[var(--role-surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--role-content)] opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
                         {verb} at ${fmtPx(focusEvent.price)}
                       </div>
                     </div>

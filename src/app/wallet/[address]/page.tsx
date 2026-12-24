@@ -15,8 +15,9 @@ import { isSystemWallet } from '@/lib/systemWallets';
 import type { WalletFill } from '@/lib/api';
 import { computePositionOpenTime, formatDuration, buildTradeLifecycle, type PositionOpenInfo } from '@/lib/positionWalk';
 import { anchorFills, bookKey, buildPnlCurve, dailyNetPnl, marketBreakdown, maxDrawdownUsd, summarizeFills, thinCurve, trackRecord, trimQuietTail, type PnlCurve, type WalletFillLite } from '@/lib/walletMetrics';
-import { coinOf, formatPx, money, pnlColor, shortDate, signed } from '@/lib/walletFormat';
+import { coinOf, dayKey, formatPx, money, pnlColor, shortDate, signed } from '@/lib/walletFormat';
 import { closedCountSeries, exposureSeries, fillSeries, transferSeries } from '@/lib/walletSeries';
+import { Chip, MarketCell, MoreFooter, levChip, usePaged } from '@/components/wallet/BulkRow';
 import { FillsTable, FundingPanel, GrossToNet, MakerTaker, MarketBreakdown, PanelLoading, PartialNote, PnlCalendar, StatStrip } from '@/components/wallet/WalletPanels';
 import { ClosedPositionsList } from '@/components/ClosedPositionsList';
 import { TradeShareCard, type ShareCardData } from '@/components/TradeShareCard';
@@ -110,12 +111,12 @@ function Tile({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
-function RailGroup({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+function RailGroup({ title, hint, right, children }: { title: string; hint?: string; right?: ReactNode; children: ReactNode }) {
   return (
     <div>
-      <div className="flex items-baseline justify-between gap-3 mb-1.5">
-        <h2 className="text-[15px] font-medium text-[var(--role-content)]">{title}</h2>
-        {hint && <span className="text-[12px] text-[var(--role-content-subtle)]">{hint}</span>}
+      <div className="flex items-center justify-between gap-3 mb-1.5 min-h-8">
+        <h2 className="text-[16px] text-[var(--role-content)]">{title}</h2>
+        {right ?? (hint && <span className="text-[12px] text-[var(--role-content-subtle)]">{hint}</span>)}
       </div>
       {children}
     </div>
@@ -125,7 +126,7 @@ function RailGroup({ title, hint, children }: { title: string; hint?: string; ch
 /** Label and value on one line, for the side column. */
 function Row({ label, value, color, title }: { label: string; value: ReactNode; color?: string; title?: string }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 py-1 text-[14px]" title={title}>
+    <div className="flex items-baseline justify-between gap-3 py-[3px] text-[15px]" title={title}>
       <span className="text-[var(--role-content-muted)] truncate">{label}</span>
       <span className="tabular-nums font-medium shrink-0" style={{ color: color ?? 'var(--role-content)' }}>{value}</span>
     </div>
@@ -134,6 +135,7 @@ function Row({ label, value, color, title }: { label: string; value: ReactNode; 
 
 const RANGES = [['24h', 86_400_000], ['7d', 7 * 86_400_000], ['30d', 30 * 86_400_000], ['all', Infinity]] as const;
 type Range = (typeof RANGES)[number][0];
+type PerfRange = '7d' | '30d' | 'all';
 const RANGE_LABEL: Record<Range, string> = { '24h': 'Last 24 hours', '7d': 'Last 7 days', '30d': 'Last 30 days', all: 'All time' };
 
 /** PnL made inside a window, from zero: the Performance chart and the portfolio card share it. */
@@ -210,7 +212,7 @@ function PnlPanel({ curve, address, onCard }: { curve: PnlCurve; address: string
               </>
             )}
           </div>
-          <ChartFrame title="PnL history" className="h-[300px] sm:h-[440px]" walletAddress={address}>
+          <ChartFrame title="PnL history" className="h-[240px] sm:h-[320px]" walletAddress={address}>
             <PnlChart points={data}
               onHover={setHover} ariaLabel={`PnL ${RANGE_LABEL[range].toLowerCase()}: ${signed(headline)}`} />
           </ChartFrame>
@@ -223,7 +225,7 @@ function PnlPanel({ curve, address, onCard }: { curve: PnlCurve; address: string
 function ShareButton({ symbol, account, onShare }: { symbol: string; account?: string; onShare: (symbol: string, account?: string) => void }) {
   return (
     <button type="button" title="Share card" aria-label={`Share ${symbol}`} onClick={(e) => { e.stopPropagation(); onShare(symbol, account); }}
-      className="p-1.5 rounded-md text-[var(--role-content-subtle)] hover:text-[var(--accent)] hover:bg-[var(--role-surface-raised)] transition-colors"><ImageIcon className="w-3.5 h-3.5" /></button>
+      className="inline-flex h-6 w-6 -my-1 shrink-0 items-center justify-center rounded-md text-[var(--role-content-subtle)] hover:text-[var(--accent)] hover:bg-[var(--role-surface-raised)] transition-colors"><ImageIcon className="block w-3.5 h-3.5" /></button>
   );
 }
 
@@ -242,30 +244,30 @@ function PositionsTable({ positions, markPrices, openTimes, onOpen, onShare, acc
     const basis = Math.abs(p.size * p.price);
     return { p, mark, long: p.size > 0, dist: liqDistance(p, mark), pct: basis ? (p.unrealizedPnl / basis) * 100 : 0, opened: openTimes[bookKey(p as FamilyPosition)] };
   });
-  const market = (r: (typeof rows)[number]) => (
-    <span className="flex items-center gap-2 min-w-0">
-      <CoinIcon symbol={r.p.symbol} size={18} />
-      <span className="font-medium text-[var(--role-content)] truncate">{coinOf(r.p.symbol)}</span>
-      <span className="text-[12px] whitespace-nowrap" style={{ color: r.long ? 'var(--pos)' : 'var(--neg)' }}>{r.long ? 'Long' : 'Short'} {fmtLev(r.p.leverage)}</span>
-      {accountName && (r.p as FamilyPosition).account && (
-        <span className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--role-surface-raised)] text-[var(--role-content-muted)] whitespace-nowrap max-w-[110px] truncate">{accountName((r.p as FamilyPosition).account!)}</span>
-      )}
-    </span>
-  );
+  // BULK's columns: market (side bar, leverage chip, isolated chip), size in the
+  // side's colour, value, entry, mark, PnL with ROE, liquidation, margin, funding.
+  const isIso = (p: OpenPos) => !!(p as { iso?: boolean }).iso;
+  const marginOf = (p: OpenPos) => (p.leverage > 0 ? Math.abs(p.notional) / p.leverage : null);
+  const chipsOf = (r: (typeof rows)[number]) => [
+    levChip(r.p.leverage),
+    isIso(r.p) && <Chip title="Isolated margin: this position has its own collateral">Isolated</Chip>,
+    accountName && (r.p as FamilyPosition).account ? accountName((r.p as FamilyPosition).account!) : null,
+  ];
+  const roe = (r: (typeof rows)[number]) => { const m = marginOf(r.p); return m ? (r.p.unrealizedPnl / m) * 100 : null; };
   return (
     <>
       <div className="md:hidden divide-y divide-[var(--role-line-subtle)]">
         {rows.map((r) => (
           <div key={bookKey(r.p as FamilyPosition)} role="button" tabIndex={0} onClick={() => onOpen(r.p)} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(r.p); }} className="px-4 py-3 cursor-pointer">
-            <div className="flex items-center justify-between gap-3">
-              {market(r)}
-              <span className="tabular-nums text-[14px] shrink-0" style={{ color: pnlColor(r.p.unrealizedPnl) }}>{signed(r.p.unrealizedPnl)}</span>
+            <div className="flex items-start justify-between gap-3">
+              <MarketCell symbol={r.p.symbol} long={r.long} chips={chipsOf(r)} />
+              <span className="tabular-nums text-[14px] text-right shrink-0" style={{ color: pnlColor(r.p.unrealizedPnl) }}>{signed(r.p.unrealizedPnl)}{roe(r) !== null && <span className="block text-[12px]">({formatPercent(roe(r)!, 2)})</span>}</span>
             </div>
             <div className="mt-2 grid grid-cols-4 gap-2 text-[12px]">
               {([['Value', `$${formatCompact(Math.abs(r.p.notional))}`], ['Entry', formatPx(r.p.price)], ['Mark', formatPx(r.mark)]] as const).map(([k, v]) => (
                 <span key={k} className="min-w-0"><span className="block text-[var(--role-content-subtle)]">{k}</span><span className="block tabular-nums text-[var(--role-content)] truncate">{v}</span></span>
               ))}
-              <span className="min-w-0 text-right"><span className="block text-[var(--role-content-subtle)]">To liq.</span><span className="tabular-nums" style={{ color: r.dist === null ? 'var(--role-content-subtle)' : liqColor(r.dist) }}>{r.dist === null ? '—' : `${(r.dist * 100).toFixed(1)}%`}</span></span>
+              <span className="min-w-0 text-right"><span className="block text-[var(--role-content-subtle)]">Liq. price</span><span className="tabular-nums" style={{ color: r.dist === null ? 'var(--role-content-subtle)' : liqColor(r.dist) }}>{r.p.liquidationPrice > 0 ? formatPx(r.p.liquidationPrice) : '—'}</span></span>
             </div>
           </div>
         ))}
@@ -273,37 +275,45 @@ function PositionsTable({ positions, markPrices, openTimes, onOpen, onShare, acc
       <div className="hidden md:block overflow-x-auto">
         <table className="w-full text-[14px]">
           <thead>
-            <tr className="text-[12px] text-[var(--role-content-muted)] border-b border-[var(--border-color)]">
+            <tr className="text-[13px] text-[var(--role-content-muted)] border-b border-[var(--border-color)]">
               <th className="text-left font-normal px-5 py-3">Market</th>
-              <th className="text-right font-normal px-3 py-3">Value</th>
-              <th className="text-right font-normal px-3 py-3">Entry</th>
-              <th className="text-right font-normal px-3 py-3">Mark</th>
-              <th className="text-right font-normal px-3 py-3">PnL</th>
-              <th className="text-right font-normal px-3 py-3">Liquidation</th>
-              <th className="text-right font-normal px-3 py-3 hidden xl:table-cell">Funding</th>
-              <th className="text-right font-normal px-3 py-3 hidden xl:table-cell">Opened</th>
-              <th className="w-px px-3 py-3" />
+              <th className="text-left font-normal px-3 py-3">Size</th>
+              <th className="text-left font-normal px-3 py-3">Value</th>
+              <th className="text-left font-normal px-3 py-3">Entry Price</th>
+              <th className="text-left font-normal px-3 py-3">Mark Price</th>
+              <th className="text-left font-normal px-3 py-3">PnL (ROE%)</th>
+              <th className="text-left font-normal px-3 py-3">Liq. Price</th>
+              <th className="text-left font-normal px-3 py-3 hidden xl:table-cell">Margin</th>
+              <th className="text-left font-normal px-3 py-3 hidden xl:table-cell">Funding</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--role-line-subtle)]">
-            {rows.map((r) => (
-              <tr key={bookKey(r.p as FamilyPosition)} className="cursor-pointer hover:bg-[var(--role-surface-raised)]/50 transition-colors" onClick={() => onOpen(r.p)}>
-                <td className="px-5 py-3 whitespace-nowrap">{market(r)}</td>
-                <td className="px-3 py-3 text-right tabular-nums text-[var(--role-content)] whitespace-nowrap">${formatCompact(Math.abs(r.p.notional))}<span className="block text-[11px] text-[var(--role-content-subtle)]">{formatNumber(Math.abs(r.p.size), Math.abs(r.p.size) < 100 ? 2 : 0)} {coinOf(r.p.symbol)}</span></td>
-                <td className="px-3 py-3 text-right tabular-nums text-[var(--role-content-muted)]">{formatPx(r.p.price)}</td>
-                <td className="px-3 py-3 text-right tabular-nums text-[var(--role-content)]">{formatPx(r.mark)}</td>
-                <td className="px-3 py-3 text-right tabular-nums whitespace-nowrap" style={{ color: pnlColor(r.p.unrealizedPnl) }}>{signed(r.p.unrealizedPnl)}<span className="block text-[11px] opacity-80">{formatPercent(r.pct, 1)}</span></td>
-                <td className="px-3 py-3 text-right tabular-nums whitespace-nowrap">
-                  {r.dist === null ? <span className="text-[var(--role-content-subtle)]">—</span> : <>
-                    <span style={{ color: liqColor(r.dist) }}>{(r.dist * 100).toFixed(1)}%</span>
-                    <span className="block text-[11px] text-[var(--role-content-subtle)]">{formatPx(r.p.liquidationPrice)}</span>
-                  </>}
-                </td>
-                <td className="px-3 py-3 text-right tabular-nums text-[var(--role-content-muted)] whitespace-nowrap hidden xl:table-cell">{r.p.funding ? money(r.p.funding) : '—'}</td>
-                <td className="px-3 py-3 text-right text-[12px] text-[var(--role-content-subtle)] whitespace-nowrap hidden xl:table-cell">{r.opened ? `${formatDuration(Date.now() - r.opened.openedAt)} ago` : '—'}</td>
-                <td className="px-3 py-3 text-right"><ShareButton symbol={r.p.symbol} account={(r.p as FamilyPosition).account} onShare={onShare} /></td>
-              </tr>
-            ))}
+            {rows.map((r) => {
+              const m = marginOf(r.p);
+              const e = roe(r);
+              return (
+                <tr key={bookKey(r.p as FamilyPosition)} className="cursor-pointer hover:bg-[var(--role-surface-raised)]/50 transition-colors font-medium" onClick={() => onOpen(r.p)}
+                  title={r.opened ? `Opened ${formatDuration(Date.now() - r.opened.openedAt)} ago` : undefined}>
+                  <td className="px-5 py-3 whitespace-nowrap"><MarketCell symbol={r.p.symbol} long={r.long} chips={chipsOf(r)} /></td>
+                  <td className="px-3 py-3 tabular-nums whitespace-nowrap" style={{ color: r.long ? 'var(--pos)' : 'var(--neg)' }}>{formatNumber(Math.abs(r.p.size), Math.abs(r.p.size) < 100 ? 4 : 2)} {coinOf(r.p.symbol)}</td>
+                  <td className="px-3 py-3 tabular-nums text-[var(--role-content)] whitespace-nowrap">{money(Math.abs(r.p.notional))}</td>
+                  <td className="px-3 py-3 tabular-nums text-[var(--role-content)]">{formatPx(r.p.price)}</td>
+                  <td className="px-3 py-3 tabular-nums text-[var(--role-content)]">{formatPx(r.mark)}</td>
+                  <td className="px-3 py-3 tabular-nums whitespace-nowrap" style={{ color: pnlColor(r.p.unrealizedPnl) }}>
+                    <span className="inline-flex items-center gap-2">
+                      <span>{signed(r.p.unrealizedPnl)}{e !== null && <span className="text-[13px]"> ({formatPercent(e, 2)})</span>}</span>
+                      <ShareButton symbol={r.p.symbol} account={(r.p as FamilyPosition).account} onShare={onShare} />
+                    </span>
+                  </td>
+                  <td className="px-3 py-3 tabular-nums whitespace-nowrap text-[var(--role-content)]">
+                    {r.p.liquidationPrice > 0 ? formatPx(r.p.liquidationPrice) : '—'}
+                    {r.dist !== null && <span className="text-[13px]" style={{ color: r.dist < 0.15 ? liqColor(r.dist) : 'var(--role-content-subtle)' }} title="How far the mark can move before liquidation"> ({(r.dist * 100).toFixed(1)}%)</span>}
+                  </td>
+                  <td className="px-3 py-3 tabular-nums text-[var(--role-content)] whitespace-nowrap hidden xl:table-cell">{m !== null ? money(m) : '—'}</td>
+                  <td className="px-3 py-3 tabular-nums whitespace-nowrap hidden xl:table-cell" style={{ color: r.p.funding ? pnlColor(r.p.funding) : 'var(--role-content-subtle)' }}>{r.p.funding ? signed(r.p.funding) : '—'}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -311,33 +321,61 @@ function PositionsTable({ positions, markPrices, openTimes, onOpen, onShare, acc
   );
 }
 
-/** Resting orders, which is where a trader's stops and targets show up. */
+/** Resting orders, which is where a trader's stops and targets show up. Same rows as positions:
+ *  side bar (buy green, sell red), market with its order type as chips, size, price, value. */
 function OrdersList({ orders, address }: { orders: OpenOrder[]; address: string }) {
+  const sorted = useMemo(() => [...orders].sort((a, b) => Math.abs(b.size) * (b.trigger?.px ?? b.price) - Math.abs(a.size) * (a.trigger?.px ?? a.price)), [orders]);
+  const { shown, footer } = usePaged(sorted.length, 10, 50);
   if (orders.length === 0) {
     return <div className="p-10 text-center text-[14px] text-[var(--role-content-subtle)]">No open orders</div>;
   }
+  const typeOf = (o: OpenOrder) => {
+    const t = (o.orderType || 'limit').replace(/_/g, ' ').toLowerCase();
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  };
   return (
-    <div className="divide-y divide-[var(--role-line-subtle)]">
-      {orders.map((o) => {
-        const price = o.trigger?.px ?? o.price;
-        const type = (o.orderType || 'limit').replace(/_/g, ' ');
-        return (
-          <div key={o.orderId} className="flex items-center justify-between gap-3 px-4 md:px-5 py-3 text-[14px]">
-            <span className="flex items-center gap-2 min-w-0">
-              <CoinIcon symbol={o.symbol} size={18} />
-              <span className="font-medium text-[var(--role-content)]">{coinOf(o.symbol)}</span>
-              <span className="text-[12px] text-[var(--role-content-muted)] truncate first-letter:uppercase">{type} {o.size < 0 ? 'sell' : 'buy'}{o.reduceOnly ? ', reduce only' : ''}</span>
-            </span>
-            <span className="flex items-center gap-2 shrink-0">
-              <span className="tabular-nums text-right text-[var(--role-content)]">{formatPx(price)}<span className="block text-[11px] text-[var(--role-content-subtle)]">${formatCompact(Math.abs(o.size) * price)}</span></span>
-              <Link href={`/wallet/${(o as OpenOrder & { account?: string }).account ?? address}/order/${o.orderId}`} title="Open this order" aria-label="Open this order"
-                className="inline-flex items-center justify-center w-7 h-7 rounded-md text-[var(--role-content-subtle)] hover:text-[var(--role-content)] hover:bg-[var(--role-surface-raised)] transition-colors"><ExternalLink className="w-3.5 h-3.5" /></Link>
-              <CopyLinkButton iconOnly path={`/wallet/${(o as OpenOrder & { account?: string }).account ?? address}/order/${o.orderId}`} label="Copy link to this order" />
-            </span>
-          </div>
-        );
-      })}
-    </div>
+    <>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[720px] text-[14px] whitespace-nowrap">
+          <thead>
+            <tr className="text-[13px] text-[var(--role-content-muted)] border-y border-[var(--border-color)]">
+              <th className="text-left font-normal px-5 py-2.5">Market</th>
+              <th className="text-left font-normal px-3 py-2.5">Side</th>
+              <th className="text-left font-normal px-3 py-2.5">Size</th>
+              <th className="text-left font-normal px-3 py-2.5">Price</th>
+              <th className="text-left font-normal px-3 py-2.5">Value</th>
+              <th className="text-left font-normal px-3 py-2.5">Trigger</th>
+              <th className="px-5 py-2.5" />
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[var(--role-line-subtle)]">
+            {sorted.slice(0, shown).map((o) => {
+              const buy = o.size > 0;
+              const price = o.trigger?.px ?? o.price;
+              const href = `/wallet/${(o as OpenOrder & { account?: string }).account ?? address}/order/${o.orderId}`;
+              return (
+                <tr key={o.orderId} className="font-medium hover:bg-[var(--role-surface-raised)]/50 transition-colors">
+                  <td className="px-5 py-3"><MarketCell symbol={o.symbol} long={buy} chips={[typeOf(o), o.reduceOnly && 'Reduce only']} /></td>
+                  <td className="px-3 py-3" style={{ color: buy ? 'var(--pos)' : 'var(--neg)' }}>{buy ? 'Buy' : 'Sell'}</td>
+                  <td className="px-3 py-3 tabular-nums" style={{ color: buy ? 'var(--pos)' : 'var(--neg)' }}>{formatNumber(Math.abs(o.size), Math.abs(o.size) < 100 ? 4 : 2)} {coinOf(o.symbol)}</td>
+                  <td className="px-3 py-3 tabular-nums text-[var(--role-content)]">{o.price ? formatPx(o.price) : 'Market'}</td>
+                  <td className="px-3 py-3 tabular-nums text-[var(--role-content)]">{money(Math.abs(o.size) * price)}</td>
+                  <td className="px-3 py-3 tabular-nums text-[var(--role-content-muted)]">{o.trigger ? `${o.trigger.isAbove ? '≥' : '≤'} ${formatPx(o.trigger.px)}` : '—'}</td>
+                  <td className="px-5 py-3">
+                    <span className="flex items-center justify-end gap-0.5">
+                      <Link href={href} title="Open this order" aria-label="Open this order"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--role-content-subtle)] hover:text-[var(--role-content)] hover:bg-[var(--role-surface-raised)] transition-colors"><ExternalLink className="w-3.5 h-3.5" /></Link>
+                      <CopyLinkButton iconOnly path={href} label="Copy link to this order" />
+                    </span>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <MoreFooter {...footer} noun={footer.hidden === 1 ? 'order' : 'orders'} />
+    </>
   );
 }
 
@@ -384,6 +422,8 @@ export default function WalletPage() {
   // Empty array while loading or for new wallets — derivations downstream
   // guard against zero-length arrays.
   const [ownClosed, setClosedPositions] = useState<ClosedPosition[]>([]);
+  // Set when BULK cut this wallet's trade history short: trades only reach back to this time.
+  const [closedFrom, setClosedFrom] = useState<number | null>(null);
   // Raw fills: position open times, the share card and lifetime volume.
   const [ownFills, setAllFills] = useState<WalletFillLite[]>([]);
   // Position currently being inspected in the price-chart modal. null means
@@ -392,7 +432,7 @@ export default function WalletPage() {
 
   // Which section of the page is showing.
   const [tab, setTab] = useState<WalletTab>('overview');
-  const { family, loading: familyLoading } = useAccountFamily(address);
+  const { family, loading: familyLoading, isoSymbols } = useAccountFamily(address);
   useEffect(() => { if (tab === 'accounts' && !family && !familyLoading) setTab('overview'); }, [tab, family, familyLoading]);
   const [tradeView, setTradeView] = useState<'fills' | 'closed'>('closed');
   const [ownFunding, setFunding] = useState<WalletFunding | null>(null);
@@ -507,6 +547,7 @@ export default function WalletPage() {
         // non-empty list (a mid-session empty success is almost always a hiccup).
         if (closedResult && (!silent || (closedResult.positions?.length ?? 0) > 0)) {
           setClosedPositions(closedResult.positions || []);
+          setClosedFrom(closedResult.partial ? closedResult.oldestClosedAt ?? null : null);
         }
         // Complete = account came back AND closed-positions fetch succeeded.
         return !!walletResult && closedResult !== null;
@@ -751,7 +792,7 @@ export default function WalletPage() {
     const endTime = Math.ceil(Date.now() / HOUR) * HOUR;
     const limit = Math.min(1000, Math.max(24, Math.ceil((endTime - startTime) / HOUR) + 6));
     const res = await analytics.getCandles(sym, '1h', limit, { startTime, endTime }).catch(() => null);
-    const life = buildTradeLifecycle(tf, clampWicks(res?.candles || []), {
+    const life = buildTradeLifecycle(tf, clampWicks(res?.candles || [], tf.map((f) => ({ t: f.timestamp, price: f.price }))), {
       markPrice: mark, leverage: lp?.leverage ?? 0, liqPrice: lp?.liquidationPrice ?? null,
     });
     if (!life) return;
@@ -773,9 +814,9 @@ export default function WalletPage() {
   const realizedLive = margin?.realizedPnl ?? null;
   const unrealizedLive = margin?.unrealizedPnl ?? null;
   const ownCurve = useMemo(() => buildPnlCurve({
-    snapshots: snapshots ?? [], history, realizedNow: realizedLive, unrealizedNow: unrealizedLive, now: Date.now(),
+    snapshots: snapshots ?? [], history, realizedNow: realizedLive, unrealizedNow: unrealizedLive, now: Date.now(), closed: closedPositions,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [snapshots, data?.history, realizedLive, unrealizedLive]);
+  }), [snapshots, data?.history, realizedLive, unrealizedLive, closedPositions]);
   const curve = fam ? fam.curve : ownCurve;
 
   const dailyPnlFromSeries = useMemo<Map<string, number> | null>(() => {
@@ -828,6 +869,9 @@ export default function WalletPage() {
   const accountValue = margin ? margin.totalBalance + margin.unrealizedPnl : null;
   const netDeposited = margin ? margin.totalBalance - margin.realizedPnl : null;
   const leverage = accountValue !== null && accountValue > 0 && totalNotional > 0 ? totalNotional / accountValue : null;
+  // BULK's margin figure, the same one Total PnL uses, so the rail never shows two numbers.
+  const unrealized = margin ? margin.unrealizedPnl : positions.reduce((t, p) => t + (p.unrealizedPnl || 0), 0);
+  const openMargin = positions.reduce((t, p) => t + (p.leverage > 0 ? Math.abs(p.notional) / p.leverage : 0), 0);
 
   // The position most likely to take the wallet down next.
   const closestLiq = positions.reduce<{ symbol: string; dist: number; price: number } | null>((best, p) => {
@@ -851,19 +895,25 @@ export default function WalletPage() {
   // total-PnL curve has no fees in its older stretch and spreads them evenly over time,
   // which put a day's fees on the wrong day; it's the fallback when the history is cut.
   const dailyPnl = useMemo(() => {
-    const complete = funding && funding.recent.length >= funding.count;
+    // Exact only with every funding payment: the hourly totals from the route, and only when
+    // they add up to BULK's lifetime funding (BULK trims very busy wallets' history).
+    const hourlyFunding = funding?.hourly ? funding.hourly.map(([timestamp, payment]) => ({ timestamp, payment })) : null;
+    const fundingSum = hourlyFunding ? hourlyFunding.reduce((t, r) => t + r.payment, 0) : 0;
+    const complete = !!hourlyFunding && !!margin && Math.abs(fundingSum - margin.funding) <= Math.max(1, Math.abs(margin.funding) * 0.01);
     const exact = breakdown.exact && complete
-      ? dailyNetPnl({ summary: fillSummary, funding: funding.recent, unrealizedNow: margin?.unrealizedPnl ?? 0, totalNow: totalPnl, now: Date.now() })
+      ? dailyNetPnl({ summary: fillSummary, funding: hourlyFunding ?? [], unrealizedNow: margin?.unrealizedPnl ?? 0, totalNow: totalPnl, now: Date.now() })
       : null;
     return exact ?? dailyPnlFromSeries;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [breakdown.exact, funding, fillSummary, dailyPnlFromSeries, totalPnl]);
+  }, [breakdown.exact, funding, fillSummary, dailyPnlFromSeries, totalPnl, margin]);
   const longValue = longNotional;
   const shortValue = totalNotional - longNotional;
   const transferTotals = useMemo(() => {
     let inn = 0, out = 0;
     for (const e of transfers ?? []) {
       if (e.status && e.status !== 'completed') continue;
+      // Collateral moved into or out of an isolated-margin position stays in the account.
+      if (e.iso) continue;
       const amount = Number(e.amount) || 0;
       if (e.activityType === 'deposit' || (famPubkeys.has(e.to ?? '') && !famPubkeys.has(e.from ?? '') && /transfer/i.test(e.activityType))) inn += amount;
       else if (e.activityType === 'withdrawal' || (famPubkeys.has(e.from ?? '') && !famPubkeys.has(e.to ?? '') && /transfer/i.test(e.activityType))) out += amount;
@@ -871,6 +921,40 @@ export default function WalletPage() {
     return { inn, out };
   }, [transfers, famPubkeys]);
   const drawdown = useMemo(() => maxDrawdownUsd(curve.points), [curve.points]);
+  // A wallet with no history at all (often an unused sub-account).
+  const isEmptyWallet = !fam && fillsDone && hasLiveData && allFills.length === 0 && closedPositions.length === 0 && positions.length === 0
+    && (accountValue ?? 0) === 0 && (transfers?.length ?? 0) === 0;
+  // The rail's Performance block, for the picked window (BULK's "7d ⌄").
+  const [perfRange, setPerfRange] = useState<PerfRange>('7d');
+  const perf = useMemo(() => {
+    if (perfRange === 'all') {
+      return { volume: fillsDone ? lifetimeVolume : null, realized: margin ? margin.realizedPnl : null, net: totalPnl, funding: margin ? margin.funding : null, drawdown, record };
+    }
+    const cutoff = Date.now() - (perfRange === '7d' ? 7 : 30) * 86_400_000;
+    const firstDay = dayKey(cutoff);
+    let volume = 0;
+    fillSummary.dailyVolume.forEach((v, d) => { if (d >= firstDay) volume += v; });
+    const closedIn = closedPositions.filter((c) => c.closedAt >= cutoff);
+    const win = curveWindow(curve, perfRange);
+    // Funding only when the recent payments reach back past the window start.
+    const recent = funding?.recent ?? [];
+    const covers = recent.length > 0 && (recent.length < 200 || Math.min(...recent.map((r) => r.timestamp)) <= cutoff);
+    // BULK only serves a busy wallet's latest ~5,000 fills: when they start after the window,
+    // the sum would only cover the last hours (Gd5C showed $11.5M for both 7D and 30D against
+    // $120M in 14 days). Show it only when the fills reach back to the window start.
+    // breakdown.exact: the fills replay BULK's lifetime realized PnL, so they are the whole history.
+    const fillsCover = breakdown.exact || (fillSummary.oldest !== null && fillSummary.oldest <= cutoff);
+    // Trades only cover the window when BULK gave us history back past its start.
+    const closedCover = closedFrom === null || closedFrom <= cutoff;
+    return {
+      volume: fillsDone && fillsCover ? volume : null,
+      realized: closedCover ? closedIn.reduce((t, c) => t + c.realizedPnl, 0) : null,
+      net: win.data.length ? win.data[win.data.length - 1].v : 0,
+      funding: covers ? recent.filter((r) => r.timestamp >= cutoff).reduce((t, r) => t + r.payment, 0) : null,
+      drawdown: maxDrawdownUsd(win.data),
+      record: closedCover ? trackRecord(closedIn) : null,
+    };
+  }, [perfRange, fillsDone, lifetimeVolume, margin, totalPnl, drawdown, record, fillSummary, closedPositions, curve, funding, breakdown.exact, closedFrom]);
 
   // The trends behind the KPI tiles. See walletSeries.
   const exposure = useMemo(() => exposureSeries(allFills, positions), [allFills, positionPnlKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -941,53 +1025,54 @@ export default function WalletPage() {
           <div className="grid grid-cols-1 lg:grid-cols-[340px_minmax(0,1fr)] lg:grid-rows-[auto_1fr] min-h-[calc(100vh-57px)]">
 
             {/* ── RAIL, TOP ────────────────────────────────────────────── */}
-            <section className="bg-[var(--bg-muted)] [background-image:var(--surface-gradient)] lg:border-r border-[var(--border-color)] px-5 pt-5 pb-5 flex flex-col gap-4 min-w-0">
-              <div className="flex items-center gap-3 min-w-0">
-                <Link href="/leaderboard" aria-label="Back to Leaderboard" title="Leaderboard" className="p-1 -ml-1 rounded-md text-[var(--role-content-subtle)] hover:text-[var(--role-content)] transition-colors"><ArrowLeft className="w-4 h-4" /></Link>
+            {/* BULK's portfolio side panel: who and how much on top, the account switch,
+                soft cards for volume and fees, and one stronger card for total PnL. */}
+            <section className="bg-[var(--bg-muted)] [background-image:var(--surface-gradient)] lg:border-r border-[var(--border-color)] px-5 pt-5 pb-5 flex flex-col gap-3 min-w-0">
+              <div className="flex items-start gap-3 min-w-0">
                 {twitterAvatar ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={twitterAvatar} alt="" width={36} height={36} loading="eager" decoding="async" className="w-9 h-9 rounded-lg object-cover shrink-0" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }} />
-                ) : <BulkAvatar seed={address} size={36} />}
+                  <img src={twitterAvatar} alt="" width={40} height={40} loading="eager" decoding="async" className="w-10 h-10 rounded-xl object-cover shrink-0" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }} />
+                ) : <BulkAvatar seed={address} size={40} />}
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <h1 className="text-[20px] leading-tight font-medium text-[var(--role-content)] truncate">{displayName || formatAddress(address)}</h1>
+                  <div className="flex items-center gap-0.5 min-w-0">
+                    <h1 className="text-[18px] leading-tight font-medium text-[var(--role-content)] truncate" title={address}>{displayName || `${address.slice(0, 4)}…${address.slice(-4)}`}</h1>
                     <button onClick={copyAddress} className="p-1 shrink-0 rounded hover:bg-[var(--role-surface-raised)] transition-colors" title="Copy address" aria-label="Copy address">
                       {copied ? <Check className="w-3.5 h-3.5 text-bulk-green" /> : <Copy className="w-3.5 h-3.5 text-[var(--role-content-subtle)]" />}
                     </button>
-                    {isOwnWallet && <span className="text-[12px] text-[var(--role-content-muted)]">You</span>}
+                    {!isOwnWallet ? (
+                      <button onClick={toggleFollow} disabled={followLoading} aria-pressed={isFollowing}
+                        title={isFollowing ? 'Following. Click to unfollow' : 'Follow this wallet'} aria-label={isFollowing ? 'Unfollow wallet' : 'Follow wallet'}
+                        className="group shrink-0 rounded p-1 transition-colors hover:bg-[var(--role-surface-raised)] disabled:opacity-50">
+                        {followLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--role-content-subtle)]" /> : (
+                          <Star className={cn('h-3.5 w-3.5 transition-all duration-200 group-active:scale-90', isFollowing ? 'text-[var(--accent)]' : 'text-[var(--role-content-subtle)] group-hover:text-[var(--role-content)]')}
+                            fill={isFollowing ? 'currentColor' : 'none'} strokeWidth={1.75} />
+                        )}
+                      </button>
+                    ) : <span className="text-[12px] text-[var(--role-content-muted)]">You</span>}
                   </div>
-                  {twitterHandle ? (
+                  <div className="text-[15px] tabular-nums text-[var(--role-content)]">{accountValue !== null ? `${money(accountValue)} USD` : '—'}</div>
+                  {twitterHandle && (
                     <a href={`https://twitter.com/${twitterHandle}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[12px] text-[var(--role-content-muted)] hover:text-[var(--role-content)]"><XIcon className="w-3 h-3" />@{twitterHandle}</a>
-                  ) : tracked?.first_seen ? (
-                    <div className="text-[12px] text-[var(--role-content-subtle)] truncate">First seen {new Date(tracked.first_seen).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</div>
-                  ) : null}
+                  )}
                 </div>
-                {!isOwnWallet && (
-                  <button onClick={toggleFollow} disabled={followLoading} aria-pressed={isFollowing}
-                    title={isFollowing ? 'Following. Click to unfollow' : 'Follow this wallet'} aria-label={isFollowing ? 'Unfollow wallet' : 'Follow wallet'}
-                    className="group shrink-0 rounded-lg p-2 transition-colors hover:bg-[var(--role-surface-raised)] disabled:opacity-50">
-                    {followLoading ? <Loader2 className="h-5 w-5 animate-spin text-[var(--role-content-subtle)]" /> : (
-                      <Star className={cn('h-5 w-5 transition-all duration-200 group-active:scale-90', isFollowing ? 'text-[var(--accent)]' : 'text-[var(--role-content-subtle)] group-hover:text-[var(--role-content)]')}
-                        fill={isFollowing ? 'currentColor' : 'none'} strokeWidth={1.75} />
-                    )}
-                  </button>
-                )}
+                <AccountHierarchy address={address} onOpenPortfolio={() => setScope('family')} />
               </div>
 
               <div className="flex flex-wrap items-center gap-2 empty:hidden">
                 {isSystemWallet(address) ? (
                   <span className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] border border-[var(--border-color)] text-[var(--role-content-muted)]" title="Operated by the BULK exchange protocol"><Shield className="w-3.5 h-3.5" />BULK System</span>
                 ) : <BulkRankBadge address={address} />}
-                <AccountHierarchy address={address} onOpenPortfolio={() => setScope('family')} />
               </div>
 
-              {family && (
+              {family && family.accounts.length > 1 && (
                 <div>
-                  <div role="radiogroup" aria-label="Show" className="grid grid-cols-2 p-1 rounded-xl bg-[var(--role-surface-raised)]">
-                    {([['account', 'This account'], ['family', `All accounts · ${family.accounts.length}`]] as const).map(([k, label]) => (
+                  {/* Two buttons in BULK's style; the one in use gets the cream fill. */}
+                  <div role="radiogroup" aria-label="Show" className="grid grid-cols-2 gap-2">
+                    {([['account', 'This account'], ['family', `All ${family.accounts.length} accounts`]] as const).map(([k, label]) => (
                       <button key={k} type="button" role="radio" aria-checked={scope === k} onClick={() => setScope(k)}
-                        className={cn('h-8 rounded-lg text-[13px] transition-colors truncate px-2',
-                          scope === k ? 'bg-[var(--bg-muted)] text-[var(--role-content)] shadow-[0_1px_2px_rgb(0_0_0/0.25)]' : 'text-[var(--role-content-muted)] hover:text-[var(--role-content)]')}>
+                        className={cn('h-10 rounded-lg border text-[14px] transition-colors truncate px-2',
+                          scope === k ? 'border-[var(--role-content-subtle)] text-[var(--role-content)] font-medium' : 'border-[var(--border-color)] text-[var(--role-content-muted)] hover:text-[var(--role-content)] hover:bg-[var(--role-surface-raised)]')}
+                        style={scope === k ? { background: 'linear-gradient(90deg, color-mix(in srgb, var(--accent) 8%, var(--role-surface)), color-mix(in srgb, var(--accent) 26%, var(--role-surface)))' } : undefined}>
                         {label}
                       </button>
                     ))}
@@ -998,35 +1083,34 @@ export default function WalletPage() {
                       <span className="ml-auto h-1 w-20 rounded-full bg-[var(--role-surface-raised)] overflow-hidden"><span className="block h-full bg-[var(--accent)] transition-[width] duration-300" style={{ width: `${famLoad.total ? (famLoad.loaded / famLoad.total) * 100 : 0}%` }} /></span>
                     </div>
                   )}
-                  {fam && <div className="mt-2 text-[12px] text-[var(--role-content-subtle)]">Every number on this page now covers the master and its {family.accounts.length - 1} sub-account{family.accounts.length === 2 ? '' : 's'} together.</div>}
                 </div>
               )}
 
-              <div>
-                <div className="text-[14px] text-[var(--role-content-muted)]">Total PnL</div>
-                <div className="mt-1.5 text-[44px] leading-none font-medium tabular-nums tracking-tight" style={{ color: totalPnl === 0 ? 'var(--role-content)' : pnlColor(totalPnl) }}>{totalPnl === 0 ? '$0' : signed(totalPnl)}</div>
-                {margin && (
-                  <div className="mt-2 text-[13px] text-[var(--role-content-muted)] tabular-nums">{signed(margin.realizedPnl)} realized · {signed(margin.unrealizedPnl)} open</div>
-                )}
-              </div>
-
-              <div className="flex flex-col gap-2">
-                {isClaimedWallet && <span className="inline-flex items-center justify-center gap-2 h-9 text-[13px] text-[var(--role-content-muted)]"><UserCheck className="w-4 h-4" />Your claimed wallet</span>}
-                {canClaimWallet && (
-                  <button onClick={handleClaimWallet} disabled={claimLoading} className="inline-flex items-center justify-center gap-2 h-10 rounded-xl text-[14px] border border-[var(--border-color)] hover:bg-[var(--role-surface-raised)] transition-colors disabled:opacity-50">
-                    {claimLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserCheck className="w-4 h-4" />}This is my wallet
-                  </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 rounded-xl bg-[var(--role-surface-raised)]">
-                <div className="min-w-0 px-4 py-3">
-                  <div className="text-[12px] text-[var(--role-content-muted)]">Account value</div>
-                  <div className="mt-1 text-[17px] leading-tight font-medium tabular-nums tracking-tight text-[var(--role-content)] truncate">{accountValue !== null ? money(accountValue) : '—'}</div>
+              {(isClaimedWallet || canClaimWallet) && (
+                <div className="flex flex-col gap-2">
+                  {isClaimedWallet && <span className="inline-flex items-center justify-center gap-2 h-9 text-[13px] text-[var(--role-content-muted)]"><UserCheck className="w-4 h-4" />Your claimed wallet</span>}
+                  {canClaimWallet && (
+                    <button onClick={handleClaimWallet} disabled={claimLoading} className="inline-flex items-center justify-center gap-2 h-10 rounded-lg text-[14px] border border-[var(--border-color)] hover:bg-[var(--role-surface-raised)] transition-colors disabled:opacity-50">
+                      {claimLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserCheck className="w-4 h-4" />}This is my wallet
+                    </button>
+                  )}
                 </div>
-                <div className="min-w-0 border-l border-[var(--border-color)] px-4 py-3">
-                  <div className="text-[12px] text-[var(--role-content-muted)]">Volume ({feeTier?.windowDays ?? 14}d)</div>
-                  <div className="mt-1 text-[17px] leading-tight font-medium tabular-nums tracking-tight text-[var(--role-content)] truncate">{feeTier ? `$${formatCompact(feeTier.rollingVolume)}` : '—'}</div>
+              )}
+
+              <div className="rounded-lg bg-[var(--role-surface-raised)] px-4 py-2.5">
+                <div className="text-[13px] text-[var(--role-content-muted)]">Volume ({feeTier?.windowDays ?? 14}d)</div>
+                <div className="mt-0.5 text-[20px] leading-tight font-medium tabular-nums text-[var(--role-content)] truncate">{feeTier ? money(feeTier.rollingVolume) : '—'}</div>
+              </div>
+              <div className="rounded-lg border border-[var(--role-line)] bg-[color-mix(in_srgb,var(--role-content)_7%,var(--role-surface-raised))] px-4 py-2.5">
+                <div className="flex items-baseline justify-between gap-3 text-[13px] text-[var(--role-content-muted)]">
+                  <span>Total PnL</span>
+                  {netDeposited !== null && netDeposited > 0 && <span>Return</span>}
+                </div>
+                <div className="mt-0.5 flex items-baseline justify-between gap-3">
+                  <span className="text-[24px] leading-tight font-medium tabular-nums truncate" style={{ color: totalPnl === 0 ? 'var(--role-content)' : pnlColor(totalPnl) }}>{totalPnl === 0 ? '$0' : signed(totalPnl)}</span>
+                  {netDeposited !== null && netDeposited > 0 && (
+                    <span className="text-[16px] tabular-nums shrink-0" style={{ color: pnlColor(totalPnl) }} title="Total PnL over net deposits">{totalPnl >= 0 ? '+' : '\u2013'}{Math.abs((totalPnl / netDeposited) * 100).toFixed(1)}%</span>
+                  )}
                 </div>
               </div>
             </section>
@@ -1054,7 +1138,19 @@ export default function WalletPage() {
               </div>
 
               <div className="flex-1 min-w-0 bg-[var(--bg-muted)]">
-                {tab === 'overview' && (
+                {tab === 'overview' && isEmptyWallet && (
+                  // Nothing has ever happened here: say so, instead of an empty chart that looks like it's loading.
+                  <div className="px-6 py-20 text-center border-b border-[var(--border-color)]">
+                    <div className="text-[17px] text-[var(--role-content)]">{family && !family.accounts.find((a) => a.pubkey === address)?.isMaster ? 'This sub-account is empty' : 'Nothing here yet'}</div>
+                    <p className="mt-1.5 text-[14px] text-[var(--role-content-muted)]">No trades, deposits or open positions on this account so far.</p>
+                    {family && family.accounts.length > 1 && (
+                      <button type="button" onClick={() => setScope('family')} className="mt-4 inline-flex h-9 items-center rounded-lg border border-[var(--border-color)] px-3.5 text-[13px] text-[var(--role-content)] hover:bg-[var(--role-surface-raised)] transition-colors">
+                        See all {family.accounts.length} accounts together
+                      </button>
+                    )}
+                  </div>
+                )}
+                {tab === 'overview' && !isEmptyWallet && (
                   <>
                     <PnlPanel curve={curve} address={address} onCard={setPortfolioCard} />
                     {analysisReady ? (
@@ -1073,17 +1169,17 @@ export default function WalletPage() {
                 {tab === 'positions' && (
                   <>
                     <StatStrip items={[
-                      { label: 'Open', hint: 'Positions', value: String(positions.length), series: exposure.count },
-                      { label: 'Gross', hint: 'Long + short', value: `$${formatCompact(totalNotional)}`, bar: { pct: 1, color: 'var(--accent)' }, series: exposure.gross },
-                      { label: 'Long', hint: `${positions.filter((p) => p.size > 0).length} markets`, value: `$${formatCompact(longValue)}`, color: 'var(--pos)', bar: { pct: totalNotional ? longValue / totalNotional : 0, color: 'var(--pos)' }, series: exposure.long, seriesColor: 'var(--pos)' },
-                      { label: 'Short', hint: `${positions.filter((p) => p.size < 0).length} markets`, value: `$${formatCompact(shortValue)}`, color: 'var(--neg)', bar: { pct: totalNotional ? shortValue / totalNotional : 0, color: 'var(--neg)' }, series: exposure.short, seriesColor: 'var(--neg)' },
+                      { label: 'Open positions', hint: `${positions.filter((p) => p.size > 0).length} long, ${positions.filter((p) => p.size < 0).length} short`, value: String(positions.length), series: exposure.count },
+                      { label: 'Exposure', series: exposure.gross, hint: longShare !== null ? `${(longShare * 100).toFixed(0)}% long, ${(100 - longShare * 100).toFixed(0)}% short` : 'No open positions', value: money(totalNotional) },
+                      { label: 'Unrealized PnL', hint: openMargin > 0 ? `${formatPercent((unrealized / openMargin) * 100, 2)} on margin` : undefined, value: signed(unrealized), color: pnlColor(unrealized) },
+                      { label: 'Account leverage', hint: accountValue !== null ? `${money(totalNotional)} notional, ${money(accountValue)} equity` : undefined, value: leverage !== null ? `${leverage < 10 ? leverage.toFixed(2) : leverage.toFixed(1)}x` : '—' },
                     ]} />
                     {positions.length > 1 && (
                       <div className="flex items-center justify-between gap-3 px-5 py-2.5 border-b border-[var(--border-color)] text-[13px]">
                         <span className="text-[var(--role-content-muted)]">Hedged? Share the whole book: every leg on one card, with the net.</span>
                         <button type="button" onClick={() => setPortfolioCard('7d')}
                           className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-[var(--border-color)] text-[var(--role-content)] hover:bg-[var(--role-surface-raised)] transition-colors shrink-0">
-                          <ImageIcon className="w-3.5 h-3.5" />Portfolio card
+                          Portfolio card
                         </button>
                       </div>
                     )}
@@ -1092,7 +1188,7 @@ export default function WalletPage() {
                     ) : <PositionsTable positions={positions} markPrices={markPrices} openTimes={positionOpenTimes} onOpen={openLiveChart} onShare={openShareCard} accountName={fam ? (pk) => famNames.get(pk) ?? pk.slice(0, 4) : undefined} />}
                     {openOrders.length > 0 && (
                       <>
-                        <h2 className="px-5 pt-5 pb-2 text-[15px] text-[var(--role-content)] border-t border-[var(--border-color)]">Open orders ({openOrders.length})</h2>
+                        <h2 className="px-5 pt-5 pb-3 text-[15px] text-[var(--role-content)] border-t border-[var(--border-color)]">Open orders ({openOrders.length})</h2>
                         <OrdersList orders={openOrders} address={address} />
                       </>
                     )}
@@ -1120,7 +1216,7 @@ export default function WalletPage() {
                         <FillsTable fills={allFills} address={address} />
                         {!breakdown.exact && allFills.length > 0 && <div className="pt-3"><PartialNote fills={allFills.length} oldest={fillSummary.oldest} /></div>}
                       </>
-                    ) : <ClosedPositionsList address={address} provided={closedPositions} limit={1000} density="table" onSelect={openClosedChart} />}
+                    ) : <ClosedPositionsList address={address} provided={closedPositions} limit={Math.max(1000, closedPositions.length)} density="table" onSelect={openClosedChart} />}
                   </>
                 )}
 
@@ -1128,17 +1224,17 @@ export default function WalletPage() {
                   ? <PnlCalendar daily={dailyPnl} volume={fillSummary.dailyVolume} />
                   : <PanelLoading title="PnL calendar" className="h-[360px]" />)}
 
-                {tab === 'funding' && <FundingPanel funding={funding} />}
+                {tab === 'funding' && <FundingPanel funding={funding} lifetime={margin ? margin.funding : null} />}
 
                 {tab === 'transfers' && (
                   <>
                     <StatStrip items={[
-                      { label: 'In', hint: 'Deposits and transfers', value: transfers ? money(transferTotals.inn) : '—', series: flows.inn },
-                      { label: 'Out', hint: 'Withdrawals and transfers', value: transfers ? money(transferTotals.out) : '—', series: flows.out },
-                      { label: 'Net deposited', value: netDeposited !== null ? money(netDeposited) : '—', series: flows.net },
+                      { label: 'In', hint: (transfers?.length ?? 0) >= 200 ? `Latest ${transfers!.length} events` : 'Deposits and transfers', value: transfers ? money(transferTotals.inn) : '—', series: flows.inn },
+                      { label: 'Out', hint: (transfers?.length ?? 0) >= 200 ? `Latest ${transfers!.length} events` : 'Withdrawals and transfers', value: transfers ? money(transferTotals.out) : '—', series: flows.out },
+                      { label: 'Net deposited', hint: 'From BULK, all time', value: netDeposited !== null ? money(netDeposited) : '—', series: flows.net },
                       { label: 'Return on deposits', hint: 'Total PnL', value: netDeposited !== null && netDeposited > 0 ? `${totalPnl >= 0 ? '+' : '−'}${Math.abs((totalPnl / netDeposited) * 100).toFixed(1)}%` : '—', color: netDeposited !== null && netDeposited > 0 ? pnlColor(totalPnl) : undefined, series: pnlSeries, seriesColor: totalPnl < 0 ? 'var(--neg)' : 'var(--pos)' },
                     ]} />
-                    <ActivityFeed address={address} flush provided={transfers ?? undefined} />
+                    <ActivityFeed address={address} flush provided={transfers ?? undefined} isoSymbols={isoSymbols} />
                   </>
                 )}
 
@@ -1147,11 +1243,11 @@ export default function WalletPage() {
                     {fam.members.map((m) => (
                       <div key={m.pubkey} className="border-b border-[var(--border-color)] last:border-b-0">
                         <h3 className="px-5 pt-4 pb-1 text-[13px] text-[var(--role-content-muted)]">{famNames.get(m.pubkey) ?? m.pubkey.slice(0, 4)}</h3>
-                        <RiskEventsList address={m.pubkey} bare />
+                        <RiskEventsList address={m.pubkey} limit={500} bare />
                       </div>
                     ))}
                   </div>
-                ) : <RiskEventsList address={address} bare />)}
+                ) : <RiskEventsList address={address} limit={500} bare />)}
                 {tab === 'accounts' && family && <FamilyPortfolio family={family} current={address} />}
               </div>
             </div>
@@ -1159,32 +1255,40 @@ export default function WalletPage() {
             {/* ── RAIL, STATS ──────────────────────────────────────────── */}
             <aside className="bg-[var(--role-surface-raised)] lg:border-r border-t border-[var(--border-color)] px-5 py-4 flex flex-col gap-4 min-w-0">
               <RailGroup title="Overview">
+                <Row label="Total equity" value={accountValue !== null ? money(accountValue) : '—'} />
                 <Row label="Available" value={margin ? money(margin.availableBalance) : '—'} />
-                {netDeposited !== null && netDeposited > 0 && <Row label="Net deposited" value={money(netDeposited)} title="Deposits less withdrawals" />}
-                {netDeposited !== null && netDeposited > 0 && <Row label="Return on deposits" value={`${totalPnl >= 0 ? '+' : '−'}${Math.abs((totalPnl / netDeposited) * 100).toFixed(1)}%`} color={pnlColor(totalPnl)} title="Total PnL ÷ net deposited. Doesn't weight for when money came in or out." />}
-                <Row label="Exposure" value={totalNotional > 0 ? money(totalNotional) : '—'} />
-                {leverage !== null && <Row label="Leverage" value={`${leverage < 10 ? leverage.toFixed(1) : Math.round(leverage)}×`} />}
-                {longShare !== null && <Row label="Direction" value={`${(longShare * 100).toFixed(0)}% long`} />}
-                {closestLiq && <Row label={`Liquidation, ${coinOf(closestLiq.symbol)}`} value={`${(closestLiq.dist * 100).toFixed(1)}% away`} color={liqColor(closestLiq.dist)} title={`Liquidates at ${formatPx(closestLiq.price)}`} />}
                 <Row label="All-time volume" value={!fillsDone ? '—' : lifetimeVolume > 0 ? money(lifetimeVolume) : '$0'} />
+                <Row label="All-time PnL" value={signed(totalPnl)} color={pnlColor(totalPnl)} />
+                <Row label="Unrealized PnL" value={signed(unrealized)} color={pnlColor(unrealized)} />
+                <Row label="Open position size" value={money(totalNotional)} />
+                <Row label="Open orders size" value={money(openOrders.reduce((t, o) => t + Math.abs(o.size) * (o.trigger?.px ?? o.price ?? 0), 0))} />
+                {leverage !== null && <Row label="Account leverage" value={`${leverage < 10 ? leverage.toFixed(2) : leverage.toFixed(1)}x`} />}
+                {closestLiq && <Row label={`Nearest liquidation, ${coinOf(closestLiq.symbol)}`} value={`${(closestLiq.dist * 100).toFixed(1)}% away`} color={liqColor(closestLiq.dist)} title={`Liquidates at ${formatPx(closestLiq.price)}`} />}
+                {netDeposited !== null && netDeposited > 0 && <Row label="Net deposited" value={money(netDeposited)} title="Deposits less withdrawals" />}
+                {tracked?.first_seen && <Row label="First seen" value={new Date(tracked.first_seen).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} />}
               </RailGroup>
-              <div className="border-t border-[var(--border-color)]" />
-              <RailGroup title="Performance" hint={record ? `${record.count.toLocaleString('en-US')} closed` : undefined}>
-                {record ? (
-                  <>
-                    <Row label="Win rate" value={`${(record.winRate * 100).toFixed(1)}%`} />
-                    {record.profitFactor !== null && <Row label="Profit factor" value={record.profitFactor.toFixed(2)} title="Dollars won for every dollar lost, before fees" />}
-                    {record.avgWin !== null && <Row label="Average win" value={signed(record.avgWin)} />}
-                    {record.avgLoss !== null && <Row label="Average loss" value={signed(record.avgLoss)} />}
-                    {record.best && <Row label={`Best, ${coinOf(record.best.symbol)}`} value={signed(record.best.pnl)} />}
-                    {record.worst && <Row label={`Worst, ${coinOf(record.worst.symbol)}`} value={signed(record.worst.pnl)} />}
-                    {record.medianHoldMs !== null && <Row label="Typical hold" value={formatDuration(record.medianHoldMs)} title="Median time a position stayed open" />}
-                  </>
-                ) : <p className="py-1 text-[14px] text-[var(--role-content-subtle)]">No closed trades yet</p>}
-                {drawdown !== null && <Row label="Max drawdown" value={money(-drawdown)} title="Largest fall in total PnL from an earlier high" />}
-                {margin && <Row label="Fees" value={money(margin.fees)} />}
-                {margin && <Row label="Funding" value={money(margin.funding)} />}
-                {feeTier && <Row label="Fee rate (taker / maker)" value={`${(feeTier.takerBps / 100).toFixed(3)}% / ${(feeTier.makerBps / 100).toFixed(3)}%`} />}
+              {/* Same list, carried on: the window only changes the rows below it. */}
+              <RailGroup title="Performance" right={
+                <div role="radiogroup" aria-label="Window" className="flex items-center gap-0.5 rounded-lg bg-[var(--bg-muted)] p-0.5">
+                  {([['7d', '7D'], ['30d', '30D'], ['all', 'All']] as const).map(([k, label]) => (
+                    <button key={k} type="button" role="radio" aria-checked={perfRange === k} onClick={() => setPerfRange(k)}
+                      className={cn('h-7 min-w-[40px] rounded-md px-2 text-[12px] transition-colors', perfRange === k ? 'bg-[var(--role-surface-raised)] text-[var(--role-content)] font-medium shadow-[0_1px_2px_rgb(0_0_0/0.12)]' : 'text-[var(--role-content-muted)] hover:text-[var(--role-content)]')}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              }>
+                <Row label="Volume" value={perf.volume === null ? '—' : money(perf.volume)} />
+                <Row label="Realized PnL" value={perf.realized === null ? '—' : signed(perf.realized)} color={perf.realized === null ? undefined : pnlColor(perf.realized)} title="Closed trades in the window, after fees" />
+                <Row label="Net PnL" value={perf.net === null ? '—' : signed(perf.net)} color={perf.net === null ? undefined : pnlColor(perf.net)} title="Change in total PnL over the window, open positions included" />
+                <Row label="Funding" value={perf.funding === null ? '—' : signed(perf.funding)} color={perf.funding === null ? undefined : pnlColor(perf.funding)} />
+                <Row label="Max drawdown" value={perf.drawdown === null ? '—' : money(-perf.drawdown)} color={perf.drawdown ? 'var(--neg)' : undefined} title="Largest fall in total PnL from an earlier high" />
+                <Row label="Win rate" value={perf.record ? `${(perf.record.winRate * 100).toFixed(1)}%` : '—'} />
+                <Row label="Trades" value={perf.record ? perf.record.count.toLocaleString('en-US') : '0'} />
+                {perf.record?.profitFactor != null && <Row label="Profit factor" value={perf.record.profitFactor.toFixed(2)} title="Dollars won for every dollar lost" />}
+                {perf.record?.best && <Row label={`Best, ${coinOf(perf.record.best.symbol)}`} value={signed(perf.record.best.pnl)} color="var(--pos)" />}
+                {perf.record?.worst && <Row label={`Worst, ${coinOf(perf.record.worst.symbol)}`} value={signed(perf.record.worst.pnl)} color="var(--neg)" />}
+                {perf.record?.medianHoldMs != null && <Row label="Typical hold" value={formatDuration(perf.record.medianHoldMs)} title="Median time a position stayed open" />}
                 <Row label="Liquidations" value={String(tracked?.total_liquidations ?? 0)} color={(tracked?.total_liquidations ?? 0) > 0 ? 'var(--neg)' : undefined} />
                 {Number(tracked?.adl_value ?? 0) > 0 && <Row label="Auto-deleveraged" value={money(Number(tracked?.adl_value))} title="Position closed by the exchange to cover another account" />}
               </RailGroup>

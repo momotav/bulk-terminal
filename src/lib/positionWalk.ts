@@ -633,7 +633,10 @@ export interface ClosedRecord {
   closePrice: number;
   openedAt: number;
   closedAt: number;
+  /** Net of the position's fees and funding (what the trader kept). */
   realizedPnl: number;
+  /** The price move alone, which is what a fill replay reproduces. */
+  grossPnl?: number;
   liquidated?: boolean;
 }
 
@@ -684,8 +687,18 @@ export function closedTradeLifecycle(
   opts: { markPrice?: number | null; leverage?: number } = {},
 ): TradeLifecycle {
   const replay = fills.length ? buildTradeLifecycle(fills, candles, { ...opts, liqPrice: null }) : null;
-  const tolerance = Math.max(1, Math.abs(record.realizedPnl) * 0.1);
-  if (replay && !replay.isOpen && Math.abs(replay.finalPnl - record.realizedPnl) <= tolerance) return replay;
+  // A fill replay reproduces the price move (gross); the record's realizedPnl is net of
+  // fees and funding. Compare like with like, then land the curve on the net result.
+  const gross = record.grossPnl ?? record.realizedPnl;
+  const tolerance = Math.max(1, Math.abs(gross) * 0.1);
+  if (replay && !replay.isOpen && Math.abs(replay.finalPnl - gross) <= tolerance) {
+    const shift = record.realizedPnl - replay.finalPnl;
+    if (Math.abs(shift) < 1e-9 || !replay.pnlCurve.length) return { ...replay, finalPnl: record.realizedPnl };
+    const curve = replay.pnlCurve.slice();
+    const last = curve[curve.length - 1];
+    curve[curve.length - 1] = { ...last, pnl: last.pnl + shift };
+    return { ...replay, pnlCurve: curve, finalPnl: record.realizedPnl };
+  }
 
   // The record has no fills, but the liquidation slices must survive: BULK marks these
   // trades closeReason 'normal', so the fills are the only sign one was liquidated.

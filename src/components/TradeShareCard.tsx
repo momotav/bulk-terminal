@@ -948,7 +948,7 @@ export function TradeShareCard({ data, onClose }: Props) {
           <CardBar
             canvas={() => canvasRef.current}
             shareText={`${side === 'long' ? 'Long' : 'Short'} $${coin} on @bulktrade`}
-            shareUrl={`https://www.bulkstats.com/observe/${address}/${coin}`}
+            shareUrl={`https://www.bulkstats.com/observe/${address}/${coin}?from=${Math.floor(openedAt)}${closedAt ? `&to=${Math.floor(closedAt)}` : ''}`}
             onReplay={replay} onDownload={download} busy={busy} recording={recording} converting={converting} convertPct={convertPct} canExport={canExport}
             left={
               <Popover open={custOpen} onOpenChange={setCustOpen} width={300}

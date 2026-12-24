@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Flame, Zap, AlertTriangle, ArrowDown, ArrowUp, ChevronDown, ChevronUp } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
+import { Chip, MarketCell, MoreFooter } from '@/components/wallet/BulkRow';
 import {
   wallet,
   formatNumber,
@@ -181,20 +182,17 @@ function RiskEventsBody({
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
-            <tr className="text-[10px] uppercase tracking-wider text-[var(--text-tertiary)] border-b border-[var(--border-color)]">
-              <th className="text-left font-medium px-4 py-2">Event</th>
-              <th className="text-left font-medium px-4 py-2">Market</th>
-              <th className="text-right font-medium px-4 py-2">Size</th>
-              <th className="text-right font-medium px-4 py-2">Price</th>
-              <th className="text-right font-medium px-4 py-2">Value</th>
-              <th className="text-right font-medium px-4 py-2">Margin Δ</th>
-              <th className="text-left font-medium px-4 py-2 hidden md:table-cell">
-                Reason
-              </th>
-              <th className="text-right font-medium px-4 py-2">When</th>
+            <tr className="text-[13px] text-[var(--role-content-muted)] border-b border-[var(--border-color)]">
+              <th className="text-left font-normal px-5 py-3">Market</th>
+              <th className="text-left font-normal px-3 py-3">Size</th>
+              <th className="text-left font-normal px-3 py-3">Price</th>
+              <th className="text-left font-normal px-3 py-3">Value</th>
+              <th className="text-left font-normal px-3 py-3">Margin lost</th>
+              <th className="text-left font-normal px-3 py-3 hidden lg:table-cell">Why</th>
+              <th className="text-right font-normal px-5 py-3">When</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[var(--border-color)]">
+          <tbody className="divide-y divide-[var(--role-line-subtle)]">
             {visible.map((e) => (
               <RiskEventRow key={`${e.timestamp}-${e.sequence}-${e.symbol}`} e={e} />
             ))}
@@ -202,29 +200,8 @@ function RiskEventsBody({
         </table>
       </div>
 
-      {/* Expand / collapse toggle. Only mounted when the list actually has
-          rows beyond the collapsed threshold - otherwise it'd be misleading
-          ("Show 0 more"). Lives outside the table so it gets full width
-          regardless of horizontal scroll on narrow viewports. */}
-      {hasOverflow && (
-        <button
-          type="button"
-          onClick={onToggleExpand}
-          className="w-full px-4 py-2.5 border-t border-[var(--border-color)] text-xs text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-secondary-20)]/30 transition-colors flex items-center justify-center gap-1.5 font-medium"
-        >
-          {isExpanded ? (
-            <>
-              <ChevronUp className="w-3.5 h-3.5" />
-              Show less
-            </>
-          ) : (
-            <>
-              <ChevronDown className="w-3.5 h-3.5" />
-              Show {hiddenCount} more
-            </>
-          )}
-        </button>
-      )}
+      <MoreFooter hidden={isExpanded ? 0 : Math.max(0, hiddenCount)} expanded={isExpanded && hasOverflow} noun={hiddenCount === 1 ? 'event' : 'events'}
+        onMore={onToggleExpand} onLess={onToggleExpand} />
     </>
   );
 }
@@ -233,111 +210,39 @@ function RiskEventsBody({
 // One row per event. Aims to convey at a glance: what happened, on what,
 // for how much, how much it cost the margin balance, why, and when.
 // ----------------------------------------------------------------------------
+// BULK's reason reads "liquidation due to equity: 187.269 < maintenance margin: 195.4";
+// shown as plain words with dollar amounts. Unknown wording passes through as is.
+function readableReason(reason: string | undefined): string {
+  if (!reason) return '';
+  const m = reason.match(/equity:\s*(-?[\d.]+).*?maintenance margin[^\d-]*(-?[\d.]+)/i);
+  if (!m) return reason;
+  return `Equity $${formatNumber(Number(m[1]), 2)} fell below the $${formatNumber(Number(m[2]), 2)} maintenance margin`;
+}
+
 function RiskEventRow({ e }: { e: RiskEvent }) {
   const isLiq = e.eventType === 'liquidation';
   const isLong = e.side === 'long';
-  const marginLoss = e.marginDelta < 0;
-
+  const coin = e.symbol.replace(/-USD$/i, '');
+  const why = readableReason(e.reason);
+  // Same row as a trade: side bar and market with chips, size in the side's colour.
   return (
-    <tr className="hover:bg-[var(--bg-secondary-20)]/30 transition-colors">
-      {/* Event type badge — flame for liq, zap for adl. Both orange (they
-          share visual weight as "force-close events"); the icon and label
-          do the differentiation. */}
-      <td className="px-4 py-3">
-        <div className="flex items-center gap-2">
-          <span
-            className={cn(
-              'inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold tracking-wider',
-              'bg-bulk-orange/15 text-bulk-orange'
-            )}
-          >
-            {isLiq ? (
-              <Flame className="w-3 h-3" />
-            ) : (
-              <Zap className="w-3 h-3" />
-            )}
-            {isLiq ? 'LIQ' : 'ADL'}
-          </span>
-          {e.iso && (
-            <span
-              className="px-1 py-0.5 rounded bg-[var(--bg-secondary-20)] text-[var(--text-tertiary)] text-[9px] font-mono uppercase tracking-wider"
-              title="Isolated-margin event - affected only this market’s isolated collateral"
-            >
-              iso
-            </span>
-          )}
-        </div>
+    <tr className="font-medium hover:bg-[var(--role-surface-raised)]/40 transition-colors">
+      <td className="px-5 py-3 whitespace-nowrap">
+        <MarketCell symbol={e.symbol} long={isLong} chips={[
+          !isLiq && <Chip key="k" title="Closed by the exchange to cover another account">Auto-deleverage</Chip>,
+          e.iso && <Chip key="i" title="Isolated margin: only this position's own collateral was at stake">Isolated</Chip>,
+        ]} />
       </td>
-
-      {/* Market + position side. Long/short here is the position that got
-          force-closed, derived backend-side from BULK's fill direction. */}
-      <td className="px-4 py-3">
-        <div className="flex items-center gap-2">
-          <span
-            className={cn(
-              'px-1.5 py-0.5 rounded text-[10px] font-semibold tracking-wider',
-              isLong
-                ? 'bg-bulk-green/15 text-bulk-green'
-                : 'bg-bulk-red/15 text-bulk-red'
-            )}
-          >
-            {isLong ? 'LONG' : 'SHORT'}
-          </span>
-          <span className="font-medium text-[var(--text-primary)]">
-            {e.symbol}
-          </span>
-        </div>
+      <td className="px-3 py-3 tabular-nums whitespace-nowrap" style={{ color: isLong ? 'var(--pos)' : 'var(--neg)' }}>{formatNumber(e.size, 4)} {coin}</td>
+      <td className="px-3 py-3 tabular-nums text-[var(--role-content)]">{formatNumber(e.price, 4)}</td>
+      <td className="px-3 py-3 tabular-nums text-[var(--role-content)]">${formatNumber(e.value, 2)}</td>
+      <td className="px-3 py-3 tabular-nums"
+        style={{ color: e.marginDelta < 0 ? 'var(--neg)' : e.marginDelta > 0 ? 'var(--pos)' : 'var(--role-content-muted)' }}
+        title={`Margin: $${formatNumber(e.marginPrior, 2)} → $${formatNumber(e.marginAfter, 2)}`}>
+        {e.marginDelta < 0 ? '\u2013' : e.marginDelta > 0 ? '+' : ''}${formatNumber(Math.abs(e.marginDelta), 2)}
       </td>
-
-      <td className="px-4 py-3 text-right font-mono tabular-nums text-[var(--text-secondary)]">
-        {formatNumber(e.size, 4)}
-      </td>
-
-      <td className="px-4 py-3 text-right font-mono tabular-nums text-[var(--text-secondary)]">
-        ${formatNumber(e.price, 4)}
-      </td>
-
-      <td className="px-4 py-3 text-right font-mono tabular-nums text-[var(--text-primary)]">
-        ${formatCompact(e.value)}
-      </td>
-
-      {/* Margin delta — the headline new field. Arrow + colored number.
-          Always negative for liquidations (you lose margin); shown
-          explicitly with an arrow so even a skim picks up the direction. */}
-      <td className="px-4 py-3 text-right">
-        <div
-          className={cn(
-            'inline-flex items-center gap-1 font-mono tabular-nums text-sm',
-            marginLoss ? 'text-bulk-red' : 'text-bulk-green'
-          )}
-          title={`Margin: $${formatNumber(e.marginPrior, 2)} → $${formatNumber(e.marginAfter, 2)}`}
-        >
-          {marginLoss ? (
-            <ArrowDown className="w-3 h-3" />
-          ) : (
-            <ArrowUp className="w-3 h-3" />
-          )}
-          ${formatCompact(Math.abs(e.marginDelta))}
-        </div>
-      </td>
-
-      {/* Reason — the rich field that justifies the whole migration.
-          Hidden on small screens (truncates ugly); on hover/title attr
-          we always carry the full text so screen readers and curious
-          users can still get to it. */}
-      <td
-        className="px-4 py-3 text-xs text-[var(--text-tertiary)] hidden md:table-cell max-w-[280px] truncate"
-        title={e.reason}
-      >
-        {e.reason || '-'}
-      </td>
-
-      <td
-        className="px-4 py-3 text-right text-xs text-[var(--text-tertiary)] tabular-nums whitespace-nowrap"
-        title={new Date(e.timestamp).toISOString()}
-      >
-        {timeAgo(e.timestamp)}
-      </td>
+      <td className="px-3 py-3 text-[13px] font-normal text-[var(--role-content-subtle)] hidden lg:table-cell max-w-[340px] truncate" title={e.reason}>{why || '\u2014'}</td>
+      <td className="px-5 py-3 text-right text-[13px] text-[var(--role-content-subtle)] tabular-nums whitespace-nowrap" title={new Date(e.timestamp).toISOString()}>{timeAgo(e.timestamp)}</td>
     </tr>
   );
 }

@@ -90,7 +90,10 @@ export default function ObserveTradePage() {
       // position on wallets that never flatten). Non-blocking — the page still
       // renders from fills if this fails.
       let cp: ClosedPosition[] | null = null;
-      if (toMs > 0) {
+      // Also for a from-only link when nothing is open in this market any more: that trade
+      // has closed, and its record is what the page should show (see pinnedRecord).
+      const holdsNow = !!wd?.live?.positions?.some((p) => p.symbol === `${coin}-USD`);
+      if (toMs > 0 || (fromMs > 0 && !holdsNow)) {
         for (let attempt = 0; attempt < 3 && !cancelled; attempt++) {
           try {
             const r = await wallet.getClosedPositions(address, { symbol: `${coin}-USD`, limit: 10000 });
@@ -164,7 +167,19 @@ export default function ObserveTradePage() {
   // its realized PnL / entry / exit / size are authoritative (unlike a fills
   // reconstruction, which on a scalping wallet merges into the live open book).
   const pinnedRecord = useMemo<ClosedPosition | null>(() => {
-    if (!pinned || toMs <= 0 || !closedPositions || !closedPositions.length) return null;
+    if (!pinned || !closedPositions || !closedPositions.length) return null;
+    // A link copied while the trade was open has only `from`. Once that trade has closed
+    // (no live position in this market), replaying fills from `from` could land on a later
+    // trade, or show an "open" position the wallet no longer holds. Use the closed record
+    // that contains `from` instead (or the first one opened after it).
+    if (toMs <= 0) {
+      if (livePos || fromMs <= 0) return null;
+      const mine = closedPositions.filter((p) => p.symbol.replace(/-USD$/, '').toUpperCase() === coin);
+      const containing = mine.find((p) => p.openedAt - 5000 <= fromMs && fromMs <= p.closedAt + 2000);
+      if (containing) return containing;
+      const after = mine.filter((p) => p.openedAt >= fromMs - 5000).sort((a, b) => a.openedAt - b.openedAt)[0];
+      return after ?? null;
+    }
     let best: ClosedPosition | null = null;
     let bestDiff = Infinity;
     for (const p of closedPositions) {
@@ -172,7 +187,7 @@ export default function ObserveTradePage() {
       if (d < bestDiff) { bestDiff = d; best = p; }
     }
     return best && bestDiff <= 5000 ? best : null;
-  }, [pinned, toMs, closedPositions]);
+  }, [pinned, toMs, fromMs, closedPositions, livePos, coin]);
 
   // Leverage. BULK's closed-position records carry NO leverage, and the only
   // leverage-like value the API exposes for a market is `leverageSettings` — but
@@ -208,7 +223,9 @@ export default function ObserveTradePage() {
     // lots where fills can't cleanly isolate the trade (the original reason this
     // path existed — fills merge into the live book there).
     if (pinnedRecord) {
-      return closedTradeLifecycle(pinnedRecord, symbol, tradeFills, candles, { markPrice, leverage: maxLeverage });
+      // Up to the record's close: a from-only link's fills run on into later trades.
+      const upToClose = (toMs > 0 ? tradeFills : coinFills).filter((f) => f.timestamp <= pinnedRecord.closedAt + 2000);
+      return closedTradeLifecycle(pinnedRecord, symbol, upToClose, candles, { markPrice, leverage: maxLeverage });
     }
     // Candles are fetched inside TradeCandlePanel; the journey curve is built
     // against the same candle set once it arrives (see candleCache below).

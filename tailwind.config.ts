@@ -115,7 +115,9 @@ const config: Config = {
       },
       fontFamily: {
         sans: ['BULK', 'DIN Alternate', 'Helvetica Neue', 'Arial', 'sans-serif'],
-        mono: ['JetBrains Mono', 'monospace'],
+        // Numbers use BULK's own font everywhere (with tabular-nums); `font-mono`
+        // is kept as an alias so no page falls back to a second typeface.
+        mono: ['BULK', 'DIN Alternate', 'Helvetica Neue', 'Arial', 'sans-serif'],
         // Serif display face for page titles / hero text only — matches
         // BULK mainnet's editorial-serif headings. Body and data never
         // use this; numbers stay on sans/mono for legibility.

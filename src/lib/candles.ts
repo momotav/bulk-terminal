@@ -16,9 +16,20 @@ import type { Candle } from '@/lib/api';
 //
 // Shared by the position-chart modal (candle rendering) and the wallet equity
 // reconstruction (mark prices), so both handle bad prints identically.
-export function clampWicks(candles: Candle[]): Candle[] {
+export function clampWicks(candles: Candle[], keep?: { t: number; price: number }[]): Candle[] {
   const n = candles.length;
   if (n < 5) return candles;
+  // A price someone actually got filled at is never a bad print: a wick that reaches a
+  // real fill (a stop that swept a thin book, say) must stay visible, or the trade's
+  // own close line floats above the candles. `keep` = those fills.
+  const kept = (keep ?? []).filter((k) => k.price > 0).sort((a, b) => a.t - b.t);
+  const fillRange = (c: Candle, next?: Candle): [number, number] | null => {
+    if (!kept.length) return null;
+    const end = c.T > c.t ? c.T : next ? next.t : c.t + 60_000;
+    let hi = -Infinity, lo = Infinity;
+    for (const k of kept) { if (k.t < c.t) continue; if (k.t >= end) break; hi = Math.max(hi, k.price); lo = Math.min(lo, k.price); }
+    return hi === -Infinity ? null : [lo, hi];
+  };
   const W = 12;      // neighbourhood half-window (± candles)
   const M = 0.012;   // allow a wick up to 1.2% beyond the local median high/low
 
@@ -37,8 +48,9 @@ export function clampWicks(candles: Candle[]): Candle[] {
       highs.push(candles[j].h);
       lows.push(candles[j].l);
     }
-    const hiCap = median(highs) * (1 + M);
-    const loCap = median(lows) * (1 - M);
+    const own = fillRange(c, candles[i + 1]);
+    const hiCap = Math.max(median(highs) * (1 + M), own ? own[1] : -Infinity);
+    const loCap = Math.min(median(lows) * (1 - M), own ? own[0] : Infinity);
     // Never clamp into the candle's own body — only trim the wick past the cap.
     const h = Math.min(c.h, Math.max(c.o, c.c, hiCap));
     const l = Math.max(c.l, Math.min(c.o, c.c, loCap));

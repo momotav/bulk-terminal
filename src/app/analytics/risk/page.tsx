@@ -160,6 +160,7 @@ function CorrelationMatrix({
   // Returns the tailwind bg class for a correlation value. Kept identical to
   // HeatmapCell so the two panels stay visually consistent.
   const bgFor = (v: number): string => {
+    if (!Number.isFinite(v)) return 'bg-[var(--bg-muted)]'; // not enough shared hours
     if (v >= 0.95) return 'bg-[var(--pos)]';
     if (v >= 0.85) return 'bg-bulk-green/90';
     if (v >= 0.75) return 'bg-bulk-green/70';
@@ -216,7 +217,7 @@ function CorrelationMatrix({
                 <span className="text-[var(--text-primary)] font-medium">{hover.col}</span>
                 {' → '}
                 <span className="font-mono text-[var(--text-primary)]">
-                  {hover.value >= 0 ? '+' : ''}{hover.value.toFixed(2)}
+                  {Number.isFinite(hover.value) ? `${hover.value >= 0 ? '+' : ''}${hover.value.toFixed(2)}` : '—'}
                 </span>
               </span>
             : <span>Hover a cell to see its correlation value</span>}
@@ -264,16 +265,16 @@ function CorrelationRow({
             className={classes}
             onMouseEnter={() => onHover({ row: rowAsset, col: colAsset, value: val })}
             onMouseLeave={() => onHover(null)}
-            title={dense ? `${rowAsset} ↔ ${colAsset}: ${val >= 0 ? '+' : ''}${val.toFixed(2)}` : undefined}
+            title={dense ? `${rowAsset} and ${colAsset}: ${Number.isFinite(val) ? `${val >= 0 ? '+' : ''}${val.toFixed(2)}` : 'not enough data'}` : undefined}
           >
             {/* In dense mode the value is hidden unless the cell is hovered —
                 matches common heatmap behavior and keeps the grid compact. */}
             {dense ? (
               <span className="opacity-0 hover:opacity-100 transition-opacity">
-                {val >= 0 ? '+' : ''}{val.toFixed(2)}
+                {Number.isFinite(val) ? `${val >= 0 ? '+' : ''}${val.toFixed(2)}` : '—'}
               </span>
             ) : (
-              <>{val >= 0 ? '+' : ''}{val.toFixed(2)}</>
+              <>{Number.isFinite(val) ? `${val >= 0 ? '+' : ''}${val.toFixed(2)}` : '—'}</>
             )}
           </div>
         );
@@ -448,6 +449,18 @@ export default function RiskPage() {
   // currently has selected for the Volatility Heatmap / Correlation Matrix.
   // The matrix dimensions are exactly `heatmapCoins` × `heatmapCoins`, so
   // selecting 3 coins yields a 3x3 matrix, 8 coins yields 8x8, etc.
+  // Hourly closes for the selected coins (last 7 days), for real return correlations.
+  const [closes, setCloses] = useState<Record<string, Map<number, number>>>({});
+  useEffect(() => {
+    let alive = true;
+    const end = Date.now(), start = end - 7 * 86_400_000;
+    Promise.all(heatmapCoins.map((c) => analytics.getCandles(c, '1h', 200, { startTime: start, endTime: end })
+      .then((r) => [c, new Map((r.candles ?? []).filter((k) => k.c > 0).map((k) => [k.t, k.c]))] as const)
+      .catch(() => [c, new Map<number, number>()] as const)))
+      .then((pairs) => { if (alive) setCloses(Object.fromEntries(pairs)); });
+    return () => { alive = false; };
+  }, [heatmapCoins.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const heatmapData = useMemo(() => {
     if (!regimeData?.markets) return null;
 
@@ -465,25 +478,29 @@ export default function RiskPage() {
     const maxVol = Math.max(...volData, 10);
     const normalizedVol = volData.map(v => v / maxVol);
 
-    // Create correlation-like matrix (using spread similarity as proxy).
-    // In reality, you'd calculate actual correlation from price data.
-    const matrix: number[][] = [];
-    for (let i = 0; i < assets.length; i++) {
-      matrix[i] = [];
-      for (let j = 0; j < assets.length; j++) {
-        if (i === j) {
-          matrix[i][j] = 1; // Perfect correlation with self
-        } else {
-          // Use volatility similarity as proxy for correlation
-          const volDiff = Math.abs(volData[i] - volData[j]);
-          const similarity = 1 - (volDiff / maxVol);
-          matrix[i][j] = Math.max(0.3, Math.min(0.95, similarity)); // Clamp between 0.3-0.95
-        }
-      }
-    }
+    // Real correlation of hourly log returns over the last 7 days (Pearson), on the hours
+    // both markets have. It used to be a made-up "1 - |vol difference|" clamped to 0.3-0.95.
+    const returns = (m: Map<number, number> | undefined) => {
+      const out = new Map<number, number>();
+      if (!m) return out;
+      const ts = Array.from(m.keys()).sort((a, b) => a - b);
+      for (let k = 1; k < ts.length; k++) if (ts[k] - ts[k - 1] === 3_600_000) out.set(ts[k], Math.log(m.get(ts[k])! / m.get(ts[k - 1])!));
+      return out;
+    };
+    const rets = assets.map((c) => returns(closes[c]));
+    const corr = (a: Map<number, number>, b: Map<number, number>) => {
+      const xs: number[] = [], ys: number[] = [];
+      a.forEach((v, t) => { const w = b.get(t); if (w !== undefined) { xs.push(v); ys.push(w); } });
+      if (xs.length < 24) return NaN;
+      const mx = xs.reduce((s, v) => s + v, 0) / xs.length, my = ys.reduce((s, v) => s + v, 0) / ys.length;
+      let sxy = 0, sxx = 0, syy = 0;
+      for (let k = 0; k < xs.length; k++) { const dx = xs[k] - mx, dy = ys[k] - my; sxy += dx * dy; sxx += dx * dx; syy += dy * dy; }
+      return sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : NaN;
+    };
+    const matrix: number[][] = assets.map((_, i) => assets.map((__, j) => (i === j ? 1 : corr(rets[i], rets[j]))));
 
     return { assets, matrix, normalizedVol };
-  }, [regimeData, heatmapCoins]);
+  }, [regimeData, heatmapCoins, closes]);
 
   // Filtered list of markets for the Market Regime gauge grid and asset table.
   // Only shows the coins the user picked via the regime coin selector.
@@ -887,6 +904,7 @@ export default function RiskPage() {
                 <div className="flex items-center justify-between gap-3 mb-3">
                   <div className="flex items-center gap-2">
                     <h3 className="text-lg font-semibold text-[var(--text-primary)] whitespace-nowrap">Correlation Matrix</h3>
+                    <InfoTip>How closely two markets move together: the correlation of their hourly price returns over the last 7 days. +1 moves in step, 0 unrelated, -1 opposite.</InfoTip>
                   </div>
                 </div>
 

@@ -92,7 +92,7 @@ export default async function OrderPage(props: Props) {
           {(o.orderType || !o.inferred) && <span className="text-[13px] px-2.5 py-1 rounded-lg border border-[var(--border-color)] text-[var(--role-content-muted)] first-letter:uppercase">{typeWord(o.orderType, o.tif)}{o.reduceOnly ? ', reduce only' : ''}</span>}
           <span className="text-[13px] px-2.5 py-1 rounded-lg bg-[var(--role-surface-raised)] text-[var(--role-content)]">{orderStatus(o.status)}</span>
           <div className="ml-auto flex items-center gap-2">
-            <Link href={`/observe/${address}/${coin}`} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] text-[var(--role-content-muted)] hover:text-[var(--role-content)] hover:bg-[var(--role-surface-raised)] transition-colors">
+            <Link href={`/observe/${address}/${coin}?from=${o.timestamp}`} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] text-[var(--role-content-muted)] hover:text-[var(--role-content)] hover:bg-[var(--role-surface-raised)] transition-colors">
               Position <ArrowUpRight className="w-3.5 h-3.5" />
             </Link>
             <CopyLinkButton path={path} />

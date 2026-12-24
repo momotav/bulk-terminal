@@ -79,7 +79,7 @@ export default async function TradePage({ params }: Props) {
           <span className="text-[13px] px-2.5 py-1 rounded-lg border border-[var(--border-color)] text-[var(--role-content-muted)]">{f.isMaker ? 'Maker' : 'Taker'}</span>
           {special && <span className="text-[13px] px-2.5 py-1 rounded-lg text-[var(--neg)] bg-[rgb(var(--neg-rgb)/0.12)]">{special}</span>}
           <div className="ml-auto flex items-center gap-2">
-            <Link href={`/observe/${address}/${coin}`} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] text-[var(--role-content-muted)] hover:text-[var(--role-content)] hover:bg-[var(--role-surface-raised)] transition-colors">
+            <Link href={`/observe/${address}/${coin}?from=${f.timestamp}`} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] text-[var(--role-content-muted)] hover:text-[var(--role-content)] hover:bg-[var(--role-surface-raised)] transition-colors">
               Position <ArrowUpRight className="w-3.5 h-3.5" />
             </Link>
             <CopyLinkButton path={`/wallet/${address}/trade/${tradeId}`} />

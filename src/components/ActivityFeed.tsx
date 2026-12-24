@@ -1,19 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import {
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  ArrowLeftRight,
-  FolderPlus,
-  FolderMinus,
-  Pencil,
-  ShieldCheck,
-  FileSignature,
-  Loader2,
-  Activity as ActivityIcon,
-  AlertCircle,
-} from 'lucide-react';
+import { Loader2 } from 'lucide-react';
+import { MoreFooter, usePaged } from '@/components/wallet/BulkRow';
 import { wallet, formatNumber, formatAddress, type ActivityEvent, type ActivityResponse } from '@/lib/api';
 
 // ---------------------------------------------------------------------------
@@ -46,62 +35,30 @@ import { wallet, formatNumber, formatAddress, type ActivityEvent, type ActivityR
 
 const PAGE_SIZE = 50;
 
-interface VerbAndIcon {
-  verb: string;
-  Icon: React.ComponentType<{ className?: string }>;
-  // Tailwind text color class for the icon. Kept as a string to align with
-  // how the rest of the codebase styles icons.
-  color: string;
-}
-
-// Map BULK's activityType strings to display attributes. Falls back to a
-// generic "activity" entry for unknown future event types so the timeline
-// keeps rendering when BULK adds new ones.
-function describeEvent(activityType: string, isOutgoing: boolean): VerbAndIcon {
+// Plain words for BULK's activity types. Unknown future types read as their own
+// name, split into words ("transferInternal" -> "Transfer internal").
+function verbOf(activityType: string, isOutgoing: boolean): string {
   switch (activityType) {
-    case 'deposit':
-      return { verb: 'Deposited', Icon: ArrowDownToLine, color: 'text-bulk-green' };
-    case 'withdrawal':
-      return { verb: 'Withdrew', Icon: ArrowUpFromLine, color: 'text-bulk-red' };
-    case 'transfer':
-      return {
-        verb: isOutgoing ? 'Transferred out' : 'Received',
-        Icon: ArrowLeftRight,
-        color: isOutgoing ? 'text-bulk-red' : 'text-bulk-green',
-      };
-    case 'createSubAccount':
-      return { verb: 'Created sub-account', Icon: FolderPlus, color: 'text-bulk-green' };
-    case 'removeSubAccount':
-      return { verb: 'Removed sub-account', Icon: FolderMinus, color: 'text-bulk-red' };
-    case 'renameSubAccount':
-      return { verb: 'Renamed sub-account', Icon: Pencil, color: 'text-[var(--text-secondary)]' };
-    case 'multisigCreated':
-      return { verb: 'Created multisig', Icon: ShieldCheck, color: 'text-bulk-blue' };
-    case 'proposalCreated':
-      return { verb: 'Proposed multisig action', Icon: FileSignature, color: 'text-bulk-blue' };
-    case 'proposalExecuted':
-      return { verb: 'Executed multisig proposal', Icon: ShieldCheck, color: 'text-bulk-green' };
-    case 'proposalFailed':
-      return { verb: 'Multisig proposal failed', Icon: AlertCircle, color: 'text-bulk-red' };
-    case 'proposalCancelled':
-      return { verb: 'Cancelled multisig proposal', Icon: FileSignature, color: 'text-[var(--text-secondary)]' };
-    default:
-      // Forward-compatible: unknown event types render with the title-cased
-      // event name as the verb and a neutral icon.
-      return {
-        verb: titleCase(activityType),
-        Icon: ActivityIcon,
-        color: 'text-[var(--text-secondary)]',
-      };
+    case 'deposit': return 'Deposit';
+    case 'withdrawal': return 'Withdrawal';
+    case 'transfer': return isOutgoing ? 'Sent' : 'Received';
+    case 'transferInternal': return isOutgoing ? 'Moved out' : 'Moved in';
+    case 'createSubAccount': return 'Created a sub-account';
+    case 'removeSubAccount': return 'Removed a sub-account';
+    case 'renameSubAccount': return 'Renamed a sub-account';
+    case 'multisigCreated': return 'Created a multisig';
+    case 'proposalCreated': return 'Proposed a multisig action';
+    case 'proposalExecuted': return 'Executed a multisig proposal';
+    case 'proposalFailed': return 'Multisig proposal failed';
+    case 'proposalCancelled': return 'Cancelled a multisig proposal';
+    default: return titleCase(activityType);
   }
 }
 
 function titleCase(s: string): string {
   if (!s) return s;
-  return s
-    .replace(/([A-Z])/g, ' $1')
-    .replace(/^./, (c) => c.toUpperCase())
-    .trim();
+  const words = s.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 // Format a timestamp into a relative display string (e.g. "2h ago",
@@ -132,7 +89,11 @@ function counterpartyDisplay(addr: string | undefined, label: string | undefined
   return label ?? formatAddress(addr);
 }
 
-export function ActivityFeed({ address, flush = false, provided }: { address: string; flush?: boolean; provided?: ActivityEvent[] }) {
+export function ActivityFeed({ address, flush = false, provided, isoSymbols }: {
+  address: string; flush?: boolean; provided?: ActivityEvent[];
+  /** Isolated-margin pool -> its market, so a transfer into one reads "BTC isolated margin". */
+  isoSymbols?: Record<string, string>;
+}) {
   // A parent that already holds the events passes them in, so the panel can't
   // disagree with the totals above it and doesn't fetch a second time.
   const [fetched, setEvents] = useState<ActivityEvent[]>([]);
@@ -166,11 +127,12 @@ export function ActivityFeed({ address, flush = false, provided }: { address: st
       cancelled = true;
     };
   }, [address, provided]);
+  const paged = usePaged(events.length, 15, 50);
 
   return (
     <div className={flush ? 'flex flex-col' : 'bg-[var(--bg-muted)] border border-[var(--border-color)] rounded-lg flex flex-col'}>
       <div className="p-4 border-b border-[var(--border-color)]">
-        <h2 className="font-semibold flex items-center gap-2">
+        <h2 className="text-[15px] text-[var(--role-content)] flex items-center gap-2">
           Activity
           {events.length > 0 && (
             <span className="text-xs text-[var(--text-tertiary)] font-normal">
@@ -193,74 +155,56 @@ export function ActivityFeed({ address, flush = false, provided }: { address: st
           events will appear here.
         </div>
       ) : (
-        <div className="divide-y divide-[var(--role-line-subtle)] max-h-[560px] overflow-y-auto">
-          {events.map((e, i) => (
-            <ActivityRow key={`${e.timestamp}-${i}`} event={e} viewerAddress={address} />
-          ))}
-        </div>
+        <>
+          <div className="divide-y divide-[var(--role-line-subtle)]">
+            {events.slice(0, paged.shown).map((e, i) => (
+              <ActivityRow key={`${e.timestamp}-${i}`} event={e} viewerAddress={address} isoSymbols={isoSymbols} />
+            ))}
+          </div>
+          <MoreFooter {...paged.footer} noun={paged.footer.hidden === 1 ? 'event' : 'events'} />
+        </>
       )}
     </div>
   );
 }
 
-// One row in the timeline. Pulled out so the parent stays compact and the
-// row layout is easy to tweak independently.
-function ActivityRow({ event, viewerAddress }: { event: ActivityEvent; viewerAddress: string }) {
-  // Outgoing = the viewer is the source. Affects verb wording for transfers.
+// One row: what happened and with whom, when, and the amount on the right
+// (green when money came in, red when it left).
+function ActivityRow({ event, viewerAddress, isoSymbols }: { event: ActivityEvent; viewerAddress: string; isoSymbols?: Record<string, string> }) {
   const isOutgoing = event.from === viewerAddress;
-  const { verb, Icon, color } = describeEvent(event.activityType, isOutgoing);
-
-  // Build the counterparty line. For transfers we show "to <X>" or "from
-  // <X>"; for deposits we show neither (system program is suppressed); for
-  // sub-account events we don't render a counterparty either (the operation
-  // is on the sub-account itself, identified inline).
-  let counterpartyLine: React.ReactNode = null;
-  if (event.activityType === 'transfer' || event.activityType === 'withdrawal') {
-    const display = counterpartyDisplay(event.to, event.toLabel);
-    if (display) {
-      counterpartyLine = (
-        <span className="text-[var(--text-tertiary)]">
-          {' to '}
-          <span className="text-[var(--text-secondary)]">{display}</span>
-        </span>
-      );
-    }
-  } else if (event.activityType === 'deposit') {
-    // For deposits we deliberately don't show "from system program".
-    counterpartyLine = null;
+  const iso = event as ActivityEvent & { isoPubkey?: string };
+  let verb = verbOf(event.activityType, isOutgoing);
+  let detail: string | null = null;
+  if (event.iso) {
+    // Collateral moved between the account and one of its isolated-margin positions.
+    const coin = iso.isoPubkey && isoSymbols?.[iso.isoPubkey] ? isoSymbols[iso.isoPubkey].replace(/-USD$/i, '') : null;
+    const pool = coin ? `${coin} isolated margin` : 'isolated margin';
+    verb = isOutgoing ? `Added to ${pool}` : `Returned from ${pool}`;
+  } else if (event.activityType === 'transfer' || event.activityType === 'transferInternal' || event.activityType === 'withdrawal') {
+    const other = isOutgoing ? counterpartyDisplay(event.to, event.toLabel) : counterpartyDisplay(event.from, event.fromLabel);
+    if (other) detail = `${isOutgoing ? 'to' : 'from'} ${other}`;
   }
-
-  // Amount + symbol when applicable.
-  const amountLine =
-    event.amount !== undefined && event.symbol ? (
-      <span className="font-mono text-[var(--text-primary)]">
-        {formatNumber(event.amount, 2)} {event.symbol}
-      </span>
-    ) : null;
-
+  const signedAmount = event.amount === undefined ? null
+    : event.activityType === 'deposit' || (!isOutgoing && event.activityType !== 'withdrawal') ? event.amount : -event.amount;
+  // Moving collateral into an isolated position isn't money leaving the account.
+  const color = signedAmount === null || event.iso ? 'var(--role-content)' : signedAmount > 0 ? 'var(--pos)' : 'var(--neg)';
+  const date = new Date(Math.floor(event.timestamp / 1_000_000));
   return (
-    <div className="p-3 flex items-start gap-3 hover:bg-[var(--bg-secondary-20)]/30 transition-colors">
-      <Icon className={`w-4 h-4 mt-1 flex-shrink-0 ${color}`} />
-      <div className="flex-1 min-w-0">
-        <div className="text-sm flex flex-wrap items-baseline gap-x-1.5">
-          <span className="text-[var(--text-primary)] font-medium">{verb}</span>
-          {amountLine}
-          {counterpartyLine}
+    <div className="flex items-center justify-between gap-4 px-5 py-3">
+      <div className="min-w-0">
+        <div className="text-[14px] text-[var(--role-content)] truncate">
+          {verb}{detail && <span className="text-[var(--role-content-muted)]"> {detail}</span>}
         </div>
-        <div className="text-xs text-[var(--text-tertiary)] mt-0.5 flex items-center gap-2">
-          <span>{relativeTime(event.timestamp)}</span>
-          {event.status && event.status !== 'completed' && (
-            <span className="px-1.5 py-0.5 rounded bg-bulk-red/10 text-bulk-red text-[10px] uppercase tracking-wider">
-              {event.status}
-            </span>
-          )}
-          {event.iso && (
-            <span className="px-1.5 py-0.5 rounded bg-bulk-blue/10 text-bulk-blue text-[10px] uppercase tracking-wider">
-              isolated
-            </span>
-          )}
+        <div className="mt-0.5 flex items-center gap-2 text-[12px] text-[var(--role-content-subtle)]">
+          <span title={date.toLocaleString()}>{relativeTime(event.timestamp)}</span>
+          {event.status && event.status !== 'completed' && <span className="text-[var(--neg)] first-letter:uppercase">{event.status}</span>}
         </div>
       </div>
+      {signedAmount !== null && (
+        <span className="shrink-0 tabular-nums text-[14px]" style={{ color }}>
+          {event.iso ? '' : signedAmount > 0 ? '+' : '\u2013'}${formatNumber(Math.abs(signedAmount), 2)}{event.symbol && event.symbol !== 'USD' && event.symbol !== 'USDC' ? ` ${event.symbol}` : ''}
+        </span>
+      )}
     </div>
   );
 }

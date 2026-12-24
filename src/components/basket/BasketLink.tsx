@@ -15,10 +15,10 @@ const GOLD = '#F3B65B';
 const PULSE = 26;      // px, length of the travelling light
 const SPEED = 0.22;    // px per ms
 
-type Box = { l: number; t: number; r: number; b: number; cx: number; cy: number };
+export type Box = { l: number; t: number; r: number; b: number; cx: number; cy: number };
 
 /** Right-angle route between two boxes, out of the sides that face each other. */
-function route(a: Box, b: Box): { d: string; mid: [number, number]; ends: [number, number][] } {
+export function route(a: Box, b: Box): { d: string; mid: [number, number]; ends: [number, number][] } {
   const gapX = Math.max(b.l - a.r, a.l - b.r);
   const gapY = Math.max(b.t - a.b, a.t - b.b);
   if (gapX >= gapY) {

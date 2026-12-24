@@ -2,23 +2,29 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ChevronDown, Layers, CornerLeftUp, ArrowRight } from 'lucide-react';
+import { Check, ChevronDown, Copy, PieChart, Wallet } from 'lucide-react';
 import { BulkAvatar } from '@/components/BulkAvatar';
+import { CoinIcon } from '@/components/CoinIcon';
 import { cn } from '@/lib/api';
-import { money, pnlColor, signed } from '@/lib/walletFormat';
-import { accountValue, familyTotals, useAccountFamily } from '@/lib/accountFamily';
+import { coinOf, money, pnlColor, signed } from '@/lib/walletFormat';
+import { accountValue, familyPools, familyTotals, useAccountFamily, type FamilyAccount } from '@/lib/accountFamily';
 
-// Account family badge for the wallet rail. Shows where this wallet sits (master
-// or which sub-account), opens a compact list of every account in the family, and
-// hands off to the Accounts tab for the full combined portfolio.
+// The account switcher in the wallet header, in BULK's own style: a plain text
+// button ("Master account ⌄") that becomes a filled pill while open, and a frosted
+// panel with an "All accounts" row on top, a rounded card per account (the one
+// you're on outlined), and a soft wide button at the bottom.
+//
+// Isolated-margin accounts get their own card right after the account that owns
+// them, with their market's coin as the tile. They have no page of their own, so
+// their card opens the Accounts tab instead of navigating.
 
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
-const pill = 'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] border border-[var(--border-color)] text-[var(--role-content-muted)] hover:text-[var(--role-content)] hover:bg-[var(--role-surface-raised)] transition-colors';
 
-export function AccountHierarchy({ address, onOpenPortfolio }: { address: string; onOpenPortfolio?: () => void }) {
+export function AccountHierarchy({ address, onOpenPortfolio }: { address: string; onOpenPortfolio?: () => void; inline?: boolean }) {
   const router = useRouter();
   const { loading, family } = useAccountFamily(address);
   const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -30,91 +36,93 @@ export function AccountHierarchy({ address, onOpenPortfolio }: { address: string
     return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key); };
   }, [open]);
 
-  if (loading) return <div className="h-12 w-full rounded-xl bg-[var(--role-surface-raised)] animate-pulse" />;
+  if (loading) return <div className="h-9 w-32 rounded-lg bg-[var(--role-surface-raised)] animate-pulse" />;
   if (!family) return null;
 
   const me = family.accounts.find((a) => a.pubkey === address);
-  const isSub = !!me && !me.isMaster;
-  const subs = family.accounts.length - 1;
-  const totals = familyTotals(family.accounts);
+  const pools = familyPools(family);
+  const totals = familyTotals(pools); // isolated accounts included
+  const label = !me ? 'Accounts' : me.isMaster ? 'Master' : me.name;
+
+  const copy = (e: React.MouseEvent, pk: string) => {
+    e.stopPropagation();
+    navigator.clipboard?.writeText(pk).then(() => { setCopied(pk); window.setTimeout(() => setCopied((c) => (c === pk ? null : c)), 1200); }).catch(() => {});
+  };
+  const go = (a: FamilyAccount) => {
+    setOpen(false);
+    if (a.kind === 'iso') { onOpenPortfolio?.(); return; }
+    if (a.pubkey !== address) router.push(`/wallet/${a.pubkey}`);
+  };
+
+  const Tile = ({ a }: { a: FamilyAccount }) => (
+    <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-[var(--role-surface-raised)] text-[var(--role-content-muted)]">
+      {a.isMaster ? <Wallet className="h-[18px] w-[18px]" strokeWidth={1.6} />
+        : a.kind === 'iso' && a.symbol ? <CoinIcon symbol={coinOf(a.symbol)} size={22} />
+        : <BulkAvatar seed={a.pubkey} size={40} />}
+    </span>
+  );
 
   return (
-    <div className="relative w-full" ref={ref}>
+    <div className="relative shrink-0" ref={ref}>
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="dialog"
-        className={cn('group flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors', open ? 'bg-[var(--role-surface-raised)]' : 'hover:bg-[var(--role-surface-raised)]')}>
-        {me ? <BulkAvatar seed={me.pubkey} size={32} /> : (
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--role-surface-raised)] text-[var(--role-content-muted)] group-hover:text-[var(--role-content)]">
-            <Layers className="h-4 w-4" />
-          </span>
-        )}
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] text-[var(--role-content)]">
-            {isSub ? <>Sub-account <span className="font-medium">{me!.name}</span></> : 'Master account'}
-          </span>
-          <span className="block truncate text-[11px] text-[var(--role-content-muted)]">
-            {isSub ? `of master ${short(family.master)}` : `${subs} sub-account${subs === 1 ? '' : 's'}`}
-          </span>
-        </span>
-        <ChevronDown className={cn('h-4 w-4 shrink-0 text-[var(--role-content-subtle)] transition-transform', open && 'rotate-180')} />
+        className={cn('inline-flex h-8 max-w-[120px] items-center gap-1 rounded-lg px-2.5 text-[13px] transition-colors',
+          open ? 'bg-[var(--bg-base)] text-[var(--role-content)] shadow-[inset_0_0_0_1px_var(--border-color)]' : 'text-[var(--role-content)] hover:bg-[var(--role-surface-raised)]')}>
+        <span className="truncate">{label}</span>
+        <ChevronDown className={cn('h-3.5 w-3.5 shrink-0 text-[var(--role-content-muted)] transition-transform', open && 'rotate-180')} />
       </button>
 
       {open && (
-        <div role="dialog" aria-label="Account family"
-          className="glass-pop absolute left-0 z-50 mt-2 w-full min-w-[min(320px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--role-surface)] shadow-[0_18px_48px_-12px_rgb(0_0_0/0.45)] animate-[ws-pop_.14s_ease-out]">
-          <div className="px-4 pt-3.5 pb-3 border-b border-[var(--border-color)]">
-            <div className="text-[12px] text-[var(--role-content-muted)]">Family value</div>
-            <div className="mt-1 flex items-baseline justify-between gap-3">
-              <span className="text-[22px] leading-none font-medium tabular-nums tracking-tight text-[var(--role-content)]">{money(totals.value)}</span>
-              <span className="text-[13px] tabular-nums" style={{ color: pnlColor(totals.pnl) }}>{signed(totals.pnl)} PnL</span>
-            </div>
-          </div>
+        <div role="dialog" aria-label="Accounts"
+          className="glass-pop absolute right-0 z-50 mt-2 w-[min(300px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-[var(--border-color)] bg-[var(--role-surface)]/90 p-2 shadow-[0_22px_56px_-14px_rgb(0_0_0/0.55)] backdrop-blur-xl animate-[ws-pop_.14s_ease-out]">
+          {/* Everything together */}
+          <button type="button" onClick={() => { setOpen(false); onOpenPortfolio?.(); }}
+            className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors hover:bg-[var(--role-surface-raised)]">
+            <PieChart className="h-[18px] w-[18px] text-[var(--role-content-muted)]" strokeWidth={1.6} />
+            <span className="flex-1 text-[14px] text-[var(--role-content)]">All accounts</span>
+            <span className="text-right">
+              <span className="block text-[13px] tabular-nums text-[var(--role-content-muted)]">{money(totals.value)}</span>
+              <span className="block text-[11px] tabular-nums" style={{ color: pnlColor(totals.pnl) }}>{signed(totals.pnl)}</span>
+            </span>
+          </button>
 
-          <div className="max-h-[320px] overflow-y-auto py-1">
+          <div className="mt-1 max-h-[360px] space-y-1.5 overflow-y-auto">
             {family.accounts.map((a) => {
               const here = a.pubkey === address;
-              const pnl = a.summary ? a.summary.realizedPnl + a.summary.unrealizedPnl : null;
+              const s = a.summary;
+              const pnl = s ? s.realizedPnl + s.unrealizedPnl : null;
               return (
-                <button key={a.pubkey} type="button"
-                  onClick={() => { setOpen(false); if (!here) router.push(`/wallet/${a.pubkey}`); }}
-                  className={cn('w-full flex items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-[var(--role-surface-raised)]', here && 'bg-[var(--role-surface-raised)]')}>
-                  <span className="relative shrink-0">
-                    <BulkAvatar seed={a.pubkey} size={30} />
-                    {a.isMaster && (
-                      <span className="absolute -right-1 -bottom-1 flex h-4 w-4 items-center justify-center rounded-full border border-[var(--border-color)] bg-[var(--role-surface)]" title="Master account">
-                        <Layers className="h-2.5 w-2.5 text-[var(--accent)]" />
-                      </span>
-                    )}
-                  </span>
+                <div key={a.pubkey} role="button" tabIndex={0} onClick={() => go(a)} onKeyDown={(e) => { if (e.key === 'Enter') go(a); }}
+                  className={cn('flex cursor-pointer items-center gap-3 rounded-xl border px-2.5 py-2.5 transition-colors',
+                    here ? 'border-[var(--role-content)] bg-[var(--role-surface-raised)]' : 'border-transparent bg-[var(--role-surface-raised)]/50 hover:bg-[var(--role-surface-raised)]')}>
+                  <Tile a={a} />
                   <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-2">
-                      <span className="text-[14px] text-[var(--role-content)] truncate">{a.name}</span>
-                      {here && <span className="text-[11px] text-[var(--role-content-subtle)]">Viewing</span>}
+                    <span className="block truncate text-[14px] text-[var(--role-content)]">{a.isMaster ? 'Master account' : a.name}</span>
+                    <span className="flex items-center gap-1 text-[12px] text-[var(--role-content-subtle)]">
+                      {a.kind === 'iso' ? <span>Isolated margin</span> : (
+                        <>
+                          <span>{short(a.pubkey)}</span>
+                          <button type="button" onClick={(e) => copy(e, a.pubkey)} aria-label="Copy address" className="rounded p-0.5 hover:text-[var(--role-content)]">
+                            {copied === a.pubkey ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                          </button>
+                        </>
+                      )}
                     </span>
-                    <span className="block text-[11px] font-mono text-[var(--role-content-subtle)]">{short(a.pubkey)}</span>
                   </span>
-                  <span className="text-right shrink-0">
-                    <span className="block text-[13px] tabular-nums text-[var(--role-content)]">{a.summary ? money(accountValue(a.summary)) : '—'}</span>
-                    {pnl !== null && <span className="block text-[11px] tabular-nums" style={{ color: pnlColor(pnl) }}>{signed(pnl)}</span>}
+                  <span className="shrink-0 text-right">
+                    <span className={cn('block text-[14px] tabular-nums', here ? 'text-[var(--role-content)]' : 'text-[var(--role-content-muted)]')}>{s ? money(accountValue(s)) : '—'}</span>
+                    {pnl !== null && <span className="block text-[12px] tabular-nums" style={{ color: pnlColor(pnl) }}>{signed(pnl)}</span>}
                   </span>
-                </button>
+                </div>
               );
             })}
           </div>
 
-          <div className="flex items-center gap-2 border-t border-[var(--border-color)] p-2">
-            {isSub && (
-              <button type="button" onClick={() => { setOpen(false); router.push(`/wallet/${family.master}`); }}
-                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-[13px] text-[var(--role-content-muted)] hover:text-[var(--role-content)] hover:bg-[var(--role-surface-raised)] transition-colors">
-                <CornerLeftUp className="w-3.5 h-3.5" />Master
-              </button>
-            )}
-            {onOpenPortfolio && (
-              <button type="button" onClick={() => { setOpen(false); onOpenPortfolio(); }}
-                className="ml-auto inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-[13px] font-medium bg-[var(--accent)] text-[var(--accent-text)] hover:brightness-110 transition">
-                Family portfolio <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
+          {onOpenPortfolio && (
+            <button type="button" onClick={() => { setOpen(false); onOpenPortfolio(); }}
+              className="mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--role-surface-raised)] text-[14px] text-[var(--role-content)] transition-colors hover:brightness-110">
+              <PieChart className="h-4 w-4" strokeWidth={1.6} />Family portfolio
+            </button>
+          )}
         </div>
       )}
     </div>

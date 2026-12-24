@@ -46,6 +46,10 @@ const menuItems = [
     href: '/analytics/orderbook',
   },
   {
+    name: 'Liquidity',
+    href: '/analytics/liquidity',
+  },
+  {
     name: 'Pre-Deposit',
     href: '/analytics/predeposit',
   },

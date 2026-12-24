@@ -1151,22 +1151,16 @@ html.light .trade-cta {
   .glass-pop { background: var(--bg-muted) !important; }
 }
 
-/* Liquidation map readout: follows the cursor, so a light frost — see-through enough
-   that the bars read behind it, blurred so the text stays clean. Small box, so the
-   blur stays cheap while it moves. */
-.liq-tip {
-  background: color-mix(in srgb, var(--bg-muted) 58%, transparent);
-  -webkit-backdrop-filter: blur(14px) saturate(1.4);
-  backdrop-filter: blur(14px) saturate(1.4);
-  border: 1px solid color-mix(in srgb, var(--border-color) 75%, transparent);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
-}
-
+/* THE hover card, site-wide: every chart tooltip (recharts and our own SVG charts),
+   the liquidation map readout and the (i) notes. One recipe, taken from the General
+   page's chart tooltips: a nearly solid panel with a light frost behind it, hairline
+   border, soft shadow. Kept in one place so every hover looks the same. */
 .recharts-tooltip-wrapper > *,
-.glass-tooltip {
-  /* No backdrop blur: these move with the mouse, and re-blurring what's behind them
-     every frame is what stalls hover. */
+.glass-tooltip,
+.liq-tip {
   background: color-mix(in srgb, var(--bg-muted) 94%, transparent) !important;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   border: 1px solid color-mix(in srgb, var(--border-color) 85%, transparent) !important;
   border-radius: 8px !important;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28) !important;
@@ -1312,3 +1306,42 @@ html.light .trade-cta {
 @keyframes ws-pop { from { opacity: 0; transform: translateY(6px) scale(0.96); } to { opacity: 1; transform: none; } }
 .ws-pop { animation: ws-pop 0.18s cubic-bezier(.2,.8,.2,1); transform-origin: bottom right; }
 @media (prefers-reduced-motion: reduce) { .ws-pop { animation: none; } }
+
+/* BULK Wrapped: film grain over the moving colour fields. */
+.wr-grain {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 1.4 -0.2'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  mix-blend-mode: overlay;
+  animation: wr-grain 0.8s steps(5) infinite;
+}
+@keyframes wr-grain {
+  0% { transform: translate(0, 0); }
+  20% { transform: translate(-6%, 4%); }
+  40% { transform: translate(4%, -6%); }
+  60% { transform: translate(-3%, 7%); }
+  80% { transform: translate(6%, 2%); }
+  100% { transform: translate(0, 0); }
+}
+@media (prefers-reduced-motion: reduce) { .wr-grain { animation: none; } }
+
+
+/* Liquidity venue comparison: a slim, quiet size slider. The filled part follows --fill. */
+.venue-range { -webkit-appearance: none; appearance: none; height: 22px; background: transparent; cursor: pointer; }
+.venue-range::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 999px;
+  background: linear-gradient(90deg, var(--text-primary) var(--fill, 50%), var(--border-color) var(--fill, 50%));
+}
+.venue-range::-moz-range-track { height: 4px; border-radius: 999px; background: var(--border-color); }
+.venue-range::-moz-range-progress { height: 4px; border-radius: 999px; background: var(--text-primary); }
+.venue-range::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; margin-top: -8px; width: 20px; height: 20px; border-radius: 999px;
+  background: var(--bg-base); border: 2px solid var(--text-primary); box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
+  transition: transform 150ms ease;
+}
+.venue-range:active::-webkit-slider-thumb { transform: scale(1.15); }
+.venue-range::-moz-range-thumb { width: 18px; height: 18px; border-radius: 999px; background: var(--bg-base); border: 2px solid var(--text-primary); }
+.venue-range:focus-visible { outline: none; }
+.venue-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px color-mix(in srgb, var(--text-primary) 18%, transparent); }
+
+
+/* "+" menu: the open windows an item would connect to, outlined while it is hovered. */
+.ws-link-target { outline: 1.5px dashed rgb(243 182 91 / 0.85); outline-offset: 4px; box-shadow: 0 0 0 6px rgb(243 182 91 / 0.08), 0 8px 28px rgb(0 0 0 / 0.25); transition: outline-color 200ms ease, box-shadow 200ms ease; }

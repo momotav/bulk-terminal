@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { createChart, ColorType, CrosshairMode, type IChartApi, type ISeriesApi, type UTCTimestamp } from 'lightweight-charts';
+import { createChart, ColorType, CrosshairMode, LineStyle, type IChartApi, type IPriceLine, type ISeriesApi, type UTCTimestamp } from 'lightweight-charts';
 import type { Candle } from '@/lib/api';
 import type { BasketLeg } from '@/lib/basket';
 import { intervalSeconds, subscribePrice } from './live';
@@ -66,7 +66,11 @@ type Bar = { time: UTCTimestamp; open: number; high: number; low: number; close:
  * market and interval; the minute refresh swaps the data underneath without
  * resetting where the viewer has zoomed or scrolled to.
  */
-export function DockCandleChart({ candles, coin, interval }: { candles: Candle[]; coin?: string; interval?: string }) {
+/** A big resting order to draw on the chart as a price line (from Wall watch). */
+export interface ChartWall { px: number; side: 'bid' | 'ask'; usd: number }
+const wallUsd = (n: number) => (n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : `$${Math.round(n / 1e3)}K`);
+
+export function DockCandleChart({ candles, coin, interval, walls }: { candles: Candle[]; coin?: string; interval?: string; walls?: ChartWall[] }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const chart = useRef<IChartApi | null>(null);
   const series = useRef<ISeriesApi<'Candlestick'> | null>(null);
@@ -125,6 +129,24 @@ export function DockCandleChart({ candles, coin, interval }: { candles: Candle[]
       } catch { /* out-of-order print: never break the stream */ }
     });
   }, [coin, interval, theme]);
+
+  // Walls from Wall watch: one dashed line per wall, green under bids, red over asks,
+  // labelled with its size. Redrawn as the walls come and go.
+  const wallLines = useRef<IPriceLine[]>([]);
+  const wallKey = (walls ?? []).map((w) => `${w.side}${w.px}:${Math.round(w.usd / 1e4)}`).join('|');
+  useEffect(() => {
+    const s = series.current;
+    if (!s) return;
+    for (const l of wallLines.current) { try { s.removePriceLine(l); } catch { /* chart rebuilt */ } }
+    wallLines.current = [];
+    const pos = resolve('var(--pos)', '#21C07A'); const neg = resolve('var(--neg)', '#E5484D');
+    for (const w of walls ?? []) {
+      wallLines.current.push(s.createPriceLine({
+        price: w.px, color: w.side === 'bid' ? pos : neg, lineWidth: 1, lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true, title: `${wallUsd(w.usd)} wall`,
+      }));
+    }
+  }, [wallKey, theme, coin, interval]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return <div ref={ref} className="absolute inset-0" />;
 }

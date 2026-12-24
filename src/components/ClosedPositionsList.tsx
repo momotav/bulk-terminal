@@ -4,7 +4,9 @@ import { useEffect, useState } from 'react';
 import { Activity, TrendingUp, TrendingDown, Flame } from 'lucide-react';
 import { wallet, formatNumber, formatCompact, cn, timeAgo, type ClosedPosition } from '@/lib/api';
 import { formatDuration } from '@/lib/positionWalk';
+import { Chip, MarketCell, MoreFooter, usePaged } from '@/components/wallet/BulkRow';
 import { CoinIcon } from '@/components/CoinIcon';
+import { coinOf, formatPx } from '@/lib/walletFormat';
 
 // Styled hover popover for the closed-position PnL breakdown. Anchored
 // to the headline number, shown on mouse enter / hidden on leave with
@@ -61,7 +63,7 @@ function PnlBreakdownPopover({
           </span>
           <span
             className={cn(
-              'font-mono tabular-nums',
+              'tabular-nums',
               row.tone === 'win' && 'text-bulk-green',
               row.tone === 'loss' && 'text-bulk-red',
               !row.tone && 'text-[var(--text-secondary)]',
@@ -80,7 +82,7 @@ function PnlBreakdownPopover({
           </span>
           <span
             className={cn(
-              'font-mono tabular-nums font-bold',
+              'tabular-nums font-medium',
               isWin ? 'text-bulk-green' : 'text-bulk-red',
             )}
           >
@@ -116,7 +118,7 @@ function PnlNumberWithBreakdown({
     >
       <p
         className={cn(
-          'font-bold text-base tabular-nums leading-tight cursor-help',
+          'font-medium text-base tabular-nums leading-tight cursor-help',
           isWin ? 'text-bulk-green' : 'text-bulk-red',
         )}
       >
@@ -245,40 +247,7 @@ export function ClosedPositionsList({ address, symbol, limit = 50, onSelect, den
     );
   }
 
-  if (density === 'table') {
-    return (
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-[10px] uppercase tracking-wider text-[var(--text-tertiary)] border-b border-[var(--border-color)]">
-              <th className="text-left font-medium px-4 py-2.5">Market</th>
-              <th className="text-right font-medium px-4 py-2.5">Size</th>
-              <th className="text-right font-medium px-4 py-2.5">Entry</th>
-              <th className="text-right font-medium px-4 py-2.5">Close</th>
-              <th className="text-right font-medium px-4 py-2.5">PnL</th>
-              <th className="text-right font-medium px-4 py-2.5 hidden md:table-cell">PnL %</th>
-              {/* "Held" column hidden — BULK's closed-position API
-                  currently reports openTime === closeTime to the
-                  nanosecond on most positions, so duration always
-                  reads as "instant" / "<1s." BULK dev confirmed
-                  fix coming post-competition. Re-enable then. */}
-              <th className="text-right font-medium px-4 py-2.5">When</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[var(--border-color)]">
-            {positions.map((p, i) => (
-              <ClosedPositionTableRow
-                key={`${p.symbol}-${p.closedAt}-${i}`}
-                p={p}
-                onSelect={onSelect}
-                tour={i === 0}
-              />
-            ))}
-          </tbody>
-        </table>
-      </div>
-    );
-  }
+  if (density === 'table') return <ClosedTable positions={positions} onSelect={onSelect} />;
 
   return (
     <div className="divide-y divide-[var(--border-color)]">
@@ -357,7 +326,7 @@ function ClosedPositionRow({
             {p.symbol}
           </span>
           {p.leverage > 0 && (
-            <span className="text-[var(--text-tertiary)] text-xs font-mono">
+            <span className="text-[var(--text-tertiary)] text-xs ">
               {Math.round(p.leverage)}x
             </span>
           )}
@@ -387,7 +356,7 @@ function ClosedPositionRow({
           <p className="text-[var(--text-tertiary)] uppercase tracking-wider text-[10px] mb-0.5">
             Entry
           </p>
-          <p className="font-mono text-[var(--text-primary)] tabular-nums">
+          <p className="text-[var(--text-primary)] tabular-nums">
             ${formatNumber(p.openPrice, 2)}
           </p>
         </div>
@@ -395,7 +364,7 @@ function ClosedPositionRow({
           <p className="text-[var(--text-tertiary)] uppercase tracking-wider text-[10px] mb-0.5">
             Close
           </p>
-          <p className="font-mono text-[var(--text-primary)] tabular-nums">
+          <p className="text-[var(--text-primary)] tabular-nums">
             ${formatNumber(p.closePrice, 2)}
           </p>
         </div>
@@ -403,7 +372,7 @@ function ClosedPositionRow({
           <p className="text-[var(--text-tertiary)] uppercase tracking-wider text-[10px] mb-0.5">
             Size
           </p>
-          <p className="font-mono text-[var(--text-primary)] tabular-nums">
+          <p className="text-[var(--text-primary)] tabular-nums">
             {formatNumber(p.size, 4)}
           </p>
         </div>
@@ -450,6 +419,59 @@ function ClosedPositionRow({
 // breakdown affordance. All other cells are plain text — the row's
 // information density is the point.
 // ----------------------------------------------------------------------------
+function ClosedTable({ positions, onSelect }: { positions: ClosedPosition[]; onSelect?: (p: ClosedPosition) => void }) {
+  const { shown, footer } = usePaged(positions.length, 25, 100);
+  const rows = positions.slice(0, shown);
+  return (
+    <>
+      {/* Phone: one card per trade, like the open positions */}
+      <div className="md:hidden divide-y divide-[var(--role-line-subtle)]">
+        {rows.map((p, i) => <ClosedPositionCard key={`${p.symbol}-${p.closedAt}-${i}`} p={p} onSelect={onSelect} tour={i === 0} />)}
+      </div>
+      <div className="hidden md:block overflow-x-auto">
+        <table className="w-full text-[14px]">
+          <thead>
+            <tr className="text-[13px] text-[var(--role-content-muted)] border-b border-[var(--border-color)]">
+              <th className="text-left font-normal px-5 py-3">Market</th>
+              <th className="text-left font-normal px-3 py-3">Size</th>
+              <th className="text-left font-normal px-3 py-3">Value</th>
+              <th className="text-left font-normal px-3 py-3">Entry Price</th>
+              <th className="text-left font-normal px-3 py-3">Exit Price</th>
+              <th className="text-left font-normal px-3 py-3">PnL (%)</th>
+              <th className="text-left font-normal px-3 py-3 hidden lg:table-cell">Fees</th>
+              <th className="text-left font-normal px-3 py-3 hidden xl:table-cell">Funding</th>
+              <th className="text-left font-normal px-3 py-3 hidden xl:table-cell">Held</th>
+              <th className="text-right font-normal px-5 py-3">Closed</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[var(--role-line-subtle)]">
+            {rows.map((p, i) => (
+              <ClosedPositionTableRow key={`${p.symbol}-${p.closedAt}-${i}`} p={p} onSelect={onSelect} tour={i === 0} />
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <MoreFooter {...footer} noun={footer.hidden === 1 ? 'trade' : 'trades'} />
+    </>
+  );
+}
+
+/** Figures shared by the table row and the phone card. */
+function closedFigures(p: ClosedPosition) {
+  const isWin = p.realizedPnl >= 0;
+  const isLong = p.side === 'long';
+  const value = Math.abs(p.size * p.openPrice);
+  const pnlPercent = value > 0 ? (p.realizedPnl / value) * 100 : 0;
+  const held = p.closedAt - p.openedAt;
+  return { isWin, isLong, value, pnlPercent, held: held > 0 ? held : null, coin: coinOf(p.symbol) };
+}
+const usd = (n: number) => `$${formatNumber(Math.abs(n), Math.abs(n) < 1_000_000 ? 2 : 0)}`;
+const signedUsd = (n: number) => (Math.abs(n) < 0.005 ? '—' : `${n >= 0 ? '+' : '\u2013'}${usd(n)}`);
+const tone = (n: number) => (Math.abs(n) < 0.005 ? 'var(--role-content-subtle)' : n >= 0 ? 'var(--pos)' : 'var(--neg)');
+const closedChips = (p: ClosedPosition) => [p.liquidated && <Chip title="Closed by a liquidation">Liquidated</Chip>];
+
+// One closed trade, in the same row style as the open positions: side bar and market,
+// size in the side's colour with its unit, value, prices, PnL with its %, costs, timing.
 function ClosedPositionTableRow({
   p,
   onSelect,
@@ -460,78 +482,50 @@ function ClosedPositionTableRow({
   /** Marks the row the PnL card guide points at (the first one). */
   tour?: boolean;
 }) {
-  const isWin = p.realizedPnl >= 0;
-  const isLong = p.side === 'long';
-  const notionalAtOpen = p.size * p.openPrice;
-  const pnlPercent = notionalAtOpen > 0 ? (p.realizedPnl / notionalAtOpen) * 100 : 0;
-  const duration = p.closedAt - p.openedAt;
-  const handleClick = onSelect ? () => onSelect(p) : undefined;
+  const f = closedFigures(p);
   return (
-    <tr
-      className={cn(
-        'transition-colors',
-        onSelect && 'cursor-pointer hover:bg-[var(--bg-secondary-20)]/30',
-      )}
-      onClick={handleClick}
-      data-tour={tour ? 'trade-row' : undefined}
-    >
-      {/* Market cell — side badge + symbol + LIQ flag if force-closed. */}
-      <td className="px-4 py-2.5">
-        <div className="flex items-center gap-2">
-          <span
-            className={cn(
-              'px-1.5 py-0.5 rounded text-[10px] font-semibold tracking-wider',
-              isLong
-                ? 'bg-bulk-green/15 text-bulk-green'
-                : 'bg-bulk-red/15 text-bulk-red',
-            )}
-          >
-            {isLong ? 'LONG' : 'SHORT'}
-          </span>
-          <CoinIcon symbol={p.symbol} size={18} className="shrink-0" />
-          <span className="font-medium text-[var(--text-primary)] whitespace-nowrap">{p.symbol}</span>
-          {p.liquidated && (
-            <span
-              className="inline-flex items-center gap-1 px-1 py-0.5 rounded bg-bulk-orange/15 text-bulk-orange text-[9px] font-semibold tracking-wider"
-              title="Force-closed via liquidation"
-            >
-              <Flame className="w-2.5 h-2.5" />
-              LIQ
-            </span>
-          )}
-        </div>
+    <tr className={cn('font-medium transition-colors', onSelect && 'cursor-pointer hover:bg-[var(--role-surface-raised)]/50')}
+      onClick={onSelect ? () => onSelect(p) : undefined} data-tour={tour ? 'trade-row' : undefined}>
+      <td className="px-5 py-3 whitespace-nowrap"><MarketCell symbol={p.symbol} long={f.isLong} chips={closedChips(p)} /></td>
+      <td className="px-3 py-3 tabular-nums whitespace-nowrap" style={{ color: f.isLong ? 'var(--pos)' : 'var(--neg)' }}>
+        {formatNumber(Math.abs(p.size), Math.abs(p.size) < 100 ? 4 : 2)} {f.coin}
       </td>
-      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[var(--text-secondary)]">
-        {formatNumber(p.size, 4)}
+      <td className="px-3 py-3 tabular-nums whitespace-nowrap text-[var(--role-content)]">{usd(f.value)}</td>
+      <td className="px-3 py-3 tabular-nums text-[var(--role-content)]">{formatPx(p.openPrice)}</td>
+      <td className="px-3 py-3 tabular-nums text-[var(--role-content)]">{formatPx(p.closePrice)}</td>
+      <td className="px-3 py-3 whitespace-nowrap">
+        <PnlNumberWithBreakdownInline p={p} isWin={f.isWin} />
+        <span className="text-[13px] tabular-nums" style={{ color: f.isWin ? 'var(--pos)' : 'var(--neg)' }}> ({f.isWin ? '+' : ''}{f.pnlPercent.toFixed(2)}%)</span>
       </td>
-      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[var(--text-secondary)]">
-        ${formatNumber(p.openPrice, 4)}
-      </td>
-      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[var(--text-secondary)]">
-        ${formatNumber(p.closePrice, 4)}
-      </td>
-      {/* PnL with hover breakdown — reuses the existing popover component. */}
-      <td className="px-4 py-2.5 text-right">
-        <PnlNumberWithBreakdownInline p={p} isWin={isWin} />
-      </td>
-      <td
-        className={cn(
-          'px-4 py-2.5 text-right font-mono tabular-nums hidden md:table-cell',
-          isWin ? 'text-bulk-green/80' : 'text-bulk-red/80',
-        )}
-      >
-        {isWin ? '+' : ''}{pnlPercent.toFixed(2)}%
-      </td>
-      {/* "Held" cell removed — BULK reports openTime === closeTime so
-          duration always reads as instant. Hidden until BULK ships the
-          fix post-competition. */}
-      <td
-        className="px-4 py-2.5 text-right text-xs text-[var(--text-tertiary)] tabular-nums whitespace-nowrap"
-        title={new Date(p.closedAt).toISOString()}
-      >
+      <td className="px-3 py-3 tabular-nums whitespace-nowrap hidden lg:table-cell" style={{ color: tone(p.fees) }}>{signedUsd(p.fees)}</td>
+      <td className="px-3 py-3 tabular-nums whitespace-nowrap hidden xl:table-cell" style={{ color: tone(p.funding) }}>{signedUsd(p.funding)}</td>
+      <td className="px-3 py-3 tabular-nums whitespace-nowrap hidden xl:table-cell text-[var(--role-content)]">{f.held ? formatDuration(f.held) : '—'}</td>
+      <td className="px-5 py-3 text-right text-[13px] text-[var(--role-content-subtle)] tabular-nums whitespace-nowrap" title={new Date(p.closedAt).toLocaleString()}>
         {timeAgo(p.closedAt)}
       </td>
     </tr>
+  );
+}
+
+function ClosedPositionCard({ p, onSelect, tour }: { p: ClosedPosition; onSelect?: (p: ClosedPosition) => void; tour?: boolean }) {
+  const f = closedFigures(p);
+  return (
+    <div role={onSelect ? 'button' : undefined} tabIndex={onSelect ? 0 : undefined} data-tour={tour ? 'trade-row' : undefined}
+      onClick={onSelect ? () => onSelect(p) : undefined} onKeyDown={onSelect ? (e) => { if (e.key === 'Enter') onSelect(p); } : undefined}
+      className={cn('px-4 py-3', onSelect && 'cursor-pointer')}>
+      <div className="flex items-start justify-between gap-3">
+        <MarketCell symbol={p.symbol} long={f.isLong} chips={closedChips(p)} />
+        <span className="tabular-nums text-[14px] text-right shrink-0" style={{ color: f.isWin ? 'var(--pos)' : 'var(--neg)' }}>
+          {signedUsd(p.realizedPnl)}<span className="block text-[12px]">({f.isWin ? '+' : ''}{f.pnlPercent.toFixed(2)}%)</span>
+        </span>
+      </div>
+      <div className="mt-2 grid grid-cols-4 gap-2 text-[12px]">
+        {([['Value', `$${formatCompact(f.value)}`], ['Entry', formatPx(p.openPrice)], ['Exit', formatPx(p.closePrice)]] as const).map(([k, v]) => (
+          <span key={k} className="min-w-0"><span className="block text-[var(--role-content-subtle)]">{k}</span><span className="block tabular-nums text-[var(--role-content)] truncate">{v}</span></span>
+        ))}
+        <span className="min-w-0 text-right"><span className="block text-[var(--role-content-subtle)]">Closed</span><span className="tabular-nums text-[var(--role-content)]">{timeAgo(p.closedAt)}</span></span>
+      </div>
+    </div>
   );
 }
 
@@ -548,12 +542,10 @@ function PnlNumberWithBreakdownInline({ p, isWin }: { p: ClosedPosition; isWin: 
       onMouseLeave={() => setHovered(false)}
     >
       <span
-        className={cn(
-          'font-bold tabular-nums cursor-help',
-          isWin ? 'text-bulk-green' : 'text-bulk-red',
-        )}
+        className="tabular-nums cursor-help"
+        style={{ color: isWin ? 'var(--pos)' : 'var(--neg)' }}
       >
-        {isWin ? '+' : '-'}${formatCompact(Math.abs(p.realizedPnl))}
+        {isWin ? '+' : '\u2013'}${formatNumber(Math.abs(p.realizedPnl), 2)}
       </span>
       {hovered && <PnlBreakdownPopover position={p} isWin={isWin} />}
     </div>

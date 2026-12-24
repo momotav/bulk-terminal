@@ -42,19 +42,40 @@ export function buildPnlCurve(input: {
   realizedNow: number | null;
   unrealizedNow: number | null;
   now: number;
+  /** Closed positions (net realizedPnl), newest first or any order. Used as the reference
+   *  that tells a row's two meanings apart; optional. */
+  closed?: { closedAt: number; realizedPnl: number }[];
 }): PnlCurve {
-  const { snapshots, history, realizedNow, unrealizedNow, now } = input;
+  const { snapshots, history, realizedNow, unrealizedNow, now, closed } = input;
 
   const snaps = snapshots
     .map((r) => ({ t: time(r.timestamp), pnl: r.pnl || 0, u: r.unrealized_pnl || 0 }))
-    .filter((r) => Number.isFinite(r.t))
+    // Nothing stamped at or after "now": the curve must end on the live figure. A clock
+    // or timezone skew (a DB writing local time read as UTC) would otherwise put stale
+    // snapshots after the live point, and the line would end on them instead.
+    .filter((r) => Number.isFinite(r.t) && r.t < now - 1000)
     .sort((a, b) => a.t - b.t);
+
+  // Independent reference for realized PnL at time t: the live figure minus every close
+  // after t. Valid back to the oldest close we have (the list can be partial for busy
+  // wallets). The neighbour guess alone fails when a position closes at about its open
+  // PnL: right after, realized ~ the old total and a total-type row reads as realized,
+  // so unrealized got added twice (8hfg 7D Net -$4,756 vs a true -$5,121).
+  const closes = (closed ?? []).filter((c) => Number.isFinite(c.closedAt)).sort((a, b) => b.closedAt - a.closedAt);
+  const oldestClose = closes.length ? closes[closes.length - 1].closedAt : Infinity;
+  let ci = 0, closedAfter = 0;
+  const refAt = (t: number): number | null => {
+    if (realizedNow == null || t < oldestClose) return null;
+    while (ci < closes.length && closes[ci].closedAt > t) { closedAfter += closes[ci].realizedPnl; ci++; }
+    return realizedNow - closedAfter;
+  };
 
   const recorded: { t: number; realized: number; total: number }[] = [];
   let prev = realizedNow ?? (snaps.length ? snaps[snaps.length - 1].pnl : 0);
   for (let i = snaps.length - 1; i >= 0; i--) {
     const { t, pnl, u } = snaps[i];
-    const realized = Math.abs(pnl - prev) <= Math.abs(pnl - u - prev) ? pnl : pnl - u;
+    const target = refAt(t) ?? prev;
+    const realized = Math.abs(pnl - target) <= Math.abs(pnl - u - target) ? pnl : pnl - u;
     recorded.unshift({ t, realized, total: realized + u });
     prev = realized;
   }
@@ -284,7 +305,7 @@ export function marketBreakdown(input: {
   summary: FillSummary;
   /** BULK's lifetime gross realized PnL. */
   grossRealized: number | null;
-  closed: Pick<ClosedPosition, 'symbol' | 'realizedPnl'>[];
+  closed: (Pick<ClosedPosition, 'symbol' | 'realizedPnl'> & { grossPnl?: number })[];
   open: { symbol: string; unrealizedPnl: number }[];
   funding: Record<string, number>;
 }): { rows: MarketRow[]; exact: boolean } {
@@ -292,7 +313,9 @@ export function marketBreakdown(input: {
   const exact = grossRealized !== null && summary.markets.length > 0
     && Math.abs(summary.realized - grossRealized) <= Math.max(1, Math.abs(grossRealized) * 0.001);
   const closedBySymbol = new Map<string, number>();
-  for (const p of closed) closedBySymbol.set(p.symbol, (closedBySymbol.get(p.symbol) ?? 0) + p.realizedPnl);
+  // Gross (price move only): fees and funding are added per market below, and closed
+  // positions' realizedPnl is net of them, so using it here would count them twice.
+  for (const p of closed) closedBySymbol.set(p.symbol, (closedBySymbol.get(p.symbol) ?? 0) + (p.grossPnl ?? p.realizedPnl));
   const symbols = new Set<string>([...summary.markets.map((m) => m.symbol), ...closedBySymbol.keys(), ...open.map((p) => p.symbol), ...Object.keys(funding)]);
   const rows = Array.from(symbols).map((symbol) => {
     const m = summary.markets.find((x) => x.symbol === symbol);

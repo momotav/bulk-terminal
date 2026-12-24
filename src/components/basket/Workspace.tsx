@@ -17,6 +17,7 @@ import { BasketView } from './BasketView';
 import { BookView } from './BookView';
 import { useAvailableCoins } from '@/hooks/useAvailableCoins';
 import { TOOL_MENU, ToolBody, isTool, openTool, toolDockName, toolIcon, toolTitle } from './tools';
+import { ToolLinks } from './ToolLinks';
 import { CoinSearch, useMarkets } from './parts';
 import { BasketLink } from './BasketLink';
 
@@ -81,7 +82,15 @@ export function Workspace() {
   }, [menu]);
 
   const { allMarkets } = useAvailableCoins();
-  if (path?.startsWith('/window')) return null;
+  // Windows outlined while a "+" menu item that would connect to them is hovered.
+  const [aim, setAim] = useState<string[]>([]);
+  useEffect(() => {
+    const els = aim.map((id) => document.querySelector<HTMLElement>(`[data-win-id="${id}"]`)).filter(Boolean) as HTMLElement[];
+    els.forEach((e) => e.classList.add('ws-link-target'));
+    return () => els.forEach((e) => e.classList.remove('ws-link-target'));
+  }, [aim.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (menu === 'closed') setAim([]); }, [menu]);
+  if (path?.startsWith('/window') || path?.startsWith('/wrapped/')) return null; // own windows; Wrapped is full screen
 
   // Stacking by z-index only: reordering the DOM while a button is pressed swallows its click.
   const rank = new Map([...st.windows].sort((a, b) => a.z - b.z).map((w, i) => [w.id, i]));
@@ -96,14 +105,31 @@ export function Workspace() {
     && !st.windows.some((w) => w.kind === 'pair' && new Set([w.coin, w.coin2]).has(two[0]) && new Set([w.coin, w.coin2]).has(two[1]))
     ? [two[0], two[1]] : null;
 
+  // While the "+" menu is open: what each item would connect to among the open windows,
+  // said quietly under the item; hovering the item outlines those windows.
+  const shown = st.windows.filter((w) => !w.min && !w.popped);
+  const charts = shown.filter((w) => w.kind === 'chart');
+  const lastChart = [...charts].sort((a, b) => b.z - a.z)[0];
+  const coinsOf = (ws: typeof charts) => ws.map((w) => w.coin).join(', ');
+  const links: Record<string, { hint: string; ids: string[] } | undefined> = charts.length ? {
+    chart: canBasket ? { hint: `Pairs with your ${coinsOf(charts)} chart${charts.length > 1 ? 's' : ''}`, ids: charts.map((w) => w.id) } : undefined,
+    book: { hint: `Snaps into your ${lastChart.coin} chart`, ids: [lastChart.id] },
+    basket: { hint: `Starts from your ${coinsOf(charts)} chart${charts.length > 1 ? 's' : ''}`, ids: charts.map((w) => w.id) },
+    depth: lastChart.depth ? undefined : { hint: `Snaps into your ${lastChart.coin} chart`, ids: [lastChart.id] },
+    walls: { hint: `Draws walls on your ${charts.length > 1 ? `${charts.length} charts` : `${lastChart.coin} chart`}`, ids: charts.map((w) => w.id) },
+    regime: { hint: `Tags your ${charts.length > 1 ? `${charts.length} charts` : `${lastChart.coin} chart`}`, ids: charts.map((w) => w.id) },
+    pair: charts.length >= 2 && charts[0].coin !== charts[1].coin ? { hint: `${charts[0].coin}/${charts[1].coin} from your charts`, ids: [charts[0].id, charts[1].id] } : undefined,
+  } : {};
+  const hov = (k: string) => ({ hint: links[k]?.hint, onAim: (on: boolean) => setAim(on ? links[k]?.ids ?? [] : []) });
+
   return (
     <>
       {st.windows.map((w) => (
         <FloatingWindow key={w.id} win={w} layer={BASE_LAYER + (rank.get(w.id) ?? 0)} mobile={mobile}
           icon={isTool(w.kind) ? toolIcon(w) : w.kind === 'basket' ? <Layers className="w-3.5 h-3.5 text-[var(--text-secondary)]" /> : <CoinIcon symbol={w.coin ?? ''} size={15} className="shrink-0" />}
           title={isTool(w.kind) ? toolTitle(w) : w.kind === 'chart' ? `${w.coin}-USD` : w.kind === 'book' ? `${w.coin} book` : `Basket${st.legs.length ? ` · ${st.legs.length}` : ''}`}
-          extra={w.kind === 'book' ? (
-            <button type="button" onClick={() => dock.attachBook(w.id)} title={`Attach to the ${w.coin} chart`} aria-label={`Attach to the ${w.coin} chart`}
+          extra={w.kind === 'book' || w.kind === 'depth' ? (
+            <button type="button" onClick={() => (w.kind === 'book' ? dock.attachBook(w.id) : dock.attachDepth(w.id))} title={`Attach to the ${w.coin} chart`} aria-label={`Attach to the ${w.coin} chart`}
               className="flex items-center gap-1 h-7 px-2 rounded-md text-[11px] font-medium text-[var(--text-tertiary)] hover:bg-[var(--bg-base)] hover:text-[var(--text-primary)] transition-colors">
               <Link2 className="w-3.5 h-3.5" />Attach
             </button>
@@ -111,7 +137,8 @@ export function Workspace() {
           onPopOut={() => popOut(w)}>
           {w.kind === 'chart'
             ? <ChartView coin={w.coin ?? 'BTC'} interval={w.interval} onInterval={(v) => dock.setWinInterval(w.id, v)}
-                book={!!w.book} onToggleBook={() => dock.toggleBook(w.id)} onDetachBook={mobile ? undefined : () => dock.detachBook(w.id)} />
+                book={!!w.book} onToggleBook={() => dock.toggleBook(w.id)} onDetachBook={mobile ? undefined : () => dock.detachBook(w.id)}
+                depth={!!w.depth} onToggleDepth={() => dock.toggleDepth(w.id)} onDetachDepth={mobile ? undefined : () => dock.detachDepth(w.id)} />
             : isTool(w.kind)
               ? <ToolBody win={w} patch={(p) => dock.patchTool(w.id, p)} onInterval={(v) => dock.setWinInterval(w.id, v)} />
             : w.kind === 'book'
@@ -124,6 +151,10 @@ export function Workspace() {
       {!mobile && linkIds.length >= 2 && (canBasket || pairOf) && (
         <BasketLink ids={linkIds} below={BASE_LAYER - 1} above={BASE_LAYER + st.windows.length + 1} basket={canBasket} pair={pairOf} />
       )}
+
+      {/* Tools working on charts: a quiet dashed link from Wall watch / Market regime / a
+          floating depth meter to each chart it is feeding. */}
+      {!mobile && <ToolLinks windows={st.windows} below={BASE_LAYER - 1} />}
 
       {/* Dock: minimised windows, then the "+" */}
       <div ref={menuRef} className="fixed bottom-4 right-4 z-[90] flex items-end gap-2">
@@ -164,13 +195,21 @@ export function Workspace() {
             <div key={menu} className="ws-pop glass-pop absolute bottom-full right-0 mb-2.5 w-[280px] rounded-xl border border-[var(--border-color)] bg-[var(--bg-muted)] p-1.5 shadow-2xl">
               {menu === 'root' ? (
                 <>
-                  <MenuItem icon={<CandlestickChart className="w-4 h-4" />} title="Chart" sub="Candles for any market" more disabled={full} onClick={() => setMenu('chart')} />
-                  <MenuItem icon={<BookOpen className="w-4 h-4" />} title="Order book" sub="Live depth for any market" more onClick={() => setMenu('book')} />
-                  <MenuItem icon={<Layers className="w-4 h-4" />} title="Basket" sub="Long and short several markets, see the margin"
+                  <MenuItem icon={<CandlestickChart className="w-4 h-4" />} title="Chart" sub="Candles for any market" more disabled={full} onClick={() => setMenu('chart')} {...hov('chart')} />
+                  <MenuItem icon={<BookOpen className="w-4 h-4" />} title="Order book" sub="Live depth for any market" {...hov('book')}
+                    more={!lastChart || !!lastChart.book} onClick={() => { if (lastChart && !lastChart.book) { dock.toggleBook(lastChart.id); setMenu('closed'); } else setMenu('book'); }} />
+                  <MenuItem icon={<Layers className="w-4 h-4" />} title="Basket" sub="Long and short several markets, see the margin" {...(canBasket ? hov('basket') : {})}
                     onClick={() => { dock.openBasket(); setMenu('closed'); }} />
                   <div className="my-1 h-px bg-[var(--border-color)]" />
                   {TOOL_MENU.map((t) => (
-                    <MenuItem key={t.kind} icon={t.icon} title={t.title} sub={t.sub} onClick={() => { openTool(t.kind); setMenu('closed'); }} />
+                    <MenuItem key={t.kind} icon={t.icon} title={t.title} sub={t.sub} {...hov(t.kind)}
+                      onClick={() => {
+                        // With a chart open, the depth meter goes straight into it; the pair chart uses the open charts.
+                        if (t.kind === 'depth' && links.depth) dock.toggleDepth(lastChart.id);
+                        else if (t.kind === 'pair' && links.pair) dock.openTool('pair', { coin: charts[0].coin, coin2: charts[1].coin });
+                        else openTool(t.kind);
+                        setMenu('closed');
+                      }} />
                   ))}
                   {st.windows.length > 0 && (
                     <>
@@ -202,14 +241,23 @@ export function Workspace() {
   );
 }
 
-function MenuItem({ icon, title, sub, onClick, more, disabled }: { icon: React.ReactNode; title: string; sub: string; onClick: () => void; more?: boolean; disabled?: boolean }) {
+function MenuItem({ icon, title, sub, onClick, more, disabled, hint, onAim }: {
+  icon: React.ReactNode; title: string; sub: string; onClick: () => void; more?: boolean; disabled?: boolean;
+  /** What it would connect to among the open windows, said quietly. */ hint?: string; onAim?: (on: boolean) => void;
+}) {
   return (
     <button type="button" onClick={onClick} disabled={disabled}
+      onMouseEnter={() => onAim?.(true)} onMouseLeave={() => onAim?.(false)} onFocus={() => onAim?.(true)} onBlur={() => onAim?.(false)}
       className="w-full flex items-center gap-3 px-2.5 py-2 rounded-lg text-left hover:bg-[var(--bg-base)] disabled:opacity-40">
       <span className="w-8 h-8 rounded-lg flex items-center justify-center bg-[var(--bg-base)] border border-[var(--border-color)] text-[var(--text-primary)] shrink-0">{icon}</span>
       <span className="flex-1 min-w-0">
         <span className="block text-[13px] font-medium text-[var(--text-primary)]">{title}</span>
         <span className="block text-[12px] text-[var(--text-tertiary)] truncate">{sub}</span>
+        {hint && (
+          <span className="mt-0.5 flex items-center gap-1 text-[11px] text-[var(--accent)] opacity-80 ws-pop">
+            <Link2 className="h-3 w-3 shrink-0" /><span className="truncate">{hint}</span>
+          </span>
+        )}
       </span>
       {more && <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)]" />}
     </button>

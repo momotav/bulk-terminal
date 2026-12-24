@@ -7,8 +7,6 @@ import { OptionSelect } from '@/components/ui/OptionSelect';
 // busy wallet's history is partial instead of presenting a sample as a total.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Sparkline } from '@/components/Sparkline';
-import { drawable } from '@/lib/walletSeries';
 import Link from 'next/link';
 import { ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { CopyLinkButton } from '@/components/CopyLinkButton';
@@ -16,6 +14,9 @@ import { cn, formatCompact, type WalletFunding } from '@/lib/api';
 import { coinOf, dayKey, formatPx, money, pnlColor, shortDate, signed } from '@/lib/walletFormat';
 import { gridCells, squarify, type MarketRow, type SideStats, type WalletFillLite } from '@/lib/walletMetrics';
 import { CoinIcon } from '@/components/CoinIcon';
+import { Sparkline } from '@/components/Sparkline';
+import { drawable } from '@/lib/walletSeries';
+import { MoreFooter, usePaged } from '@/components/wallet/BulkRow';
 
 /** A strip of headline figures at the top of a tab. */
 export interface StatItem {
@@ -28,33 +29,28 @@ export interface StatItem {
 }
 
 export function StatStrip({ items }: { items: StatItem[] }) {
-  const charted = items.some((s) => drawable(s.series));
+  // BULK's portfolio cards: one rounded box split into columns; each has its label,
+  // the figure, and a quiet line under it (or a thin bar for a share).
   return (
-    <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-[var(--border-color)] border-b border-[var(--border-color)]">
-      {items.map((s) => {
-        const hasSeries = drawable(s.series);
-        return (
-          <div key={s.label} className={cn('relative min-w-0 overflow-hidden bg-[var(--bg-muted)] [background-image:var(--surface-gradient)] px-5 py-4', charted && 'min-h-[132px]')}>
-            {hasSeries && (
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[64px] opacity-90">
-                <Sparkline data={s.series!} color={s.seriesColor ?? 'var(--accent)'} height={64} className="h-full w-full" />
+    <div className="px-4 md:px-5 py-4 border-b border-[var(--border-color)]">
+      <div className="grid grid-cols-2 lg:grid-cols-4 overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--role-surface)] [&>*]:border-[var(--border-color)] max-lg:[&>*:nth-child(2n)]:border-l max-lg:[&>*:nth-child(n+3)]:border-t lg:[&>*:not(:first-child)]:border-l">
+        {items.map((s) => (
+          <div key={s.label} className="relative min-w-0 overflow-hidden px-4 py-3.5">
+            {drawable(s.series) && (
+              <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-[52px] opacity-[0.22]">
+                <Sparkline data={s.series!} color={s.seriesColor ?? 'var(--role-content-muted)'} height={52} className="h-full w-full" />
               </div>
             )}
-            <div className="relative">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[13px] text-[var(--role-content-muted)] truncate">{s.label}</span>
-                {s.hint && <span className="text-[12px] text-[var(--role-content-subtle)] truncate">{s.hint}</span>}
+            <div className="relative text-[13px] text-[var(--role-content-muted)] truncate">{s.label}</div>
+            <div className="relative mt-1.5 text-[22px] leading-tight font-medium tabular-nums tracking-tight truncate" style={{ color: s.color ?? 'var(--role-content)' }}>{s.value}</div>
+            {s.bar ? (
+              <div className="relative mt-2 h-1.5 rounded-full bg-[var(--role-surface-raised)] overflow-hidden">
+                <div className="h-full rounded-full transition-[width] duration-500" style={{ width: `${Math.min(100, Math.max(0, s.bar.pct * 100))}%`, background: s.bar.color }} />
               </div>
-              <div className="mt-2 text-[24px] leading-none font-medium tabular-nums tracking-tight truncate" style={{ color: s.color ?? 'var(--role-content)' }}>{s.value}</div>
-              {s.bar && !hasSeries && (
-                <div className="mt-3 h-1 rounded-full bg-[var(--role-surface-raised)] overflow-hidden">
-                  <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.max(0, s.bar.pct * 100))}%`, background: s.bar.color }} />
-                </div>
-              )}
-            </div>
+            ) : s.hint ? <div className="relative mt-1 text-[12px] text-[var(--role-content-subtle)] truncate">{s.hint}</div> : null}
           </div>
-        );
-      })}
+        ))}
+      </div>
     </div>
   );
 }
@@ -494,45 +490,70 @@ export function FillsTable({ fills, address }: { fills: WalletFillLite[]; addres
 
 // ---- Funding ---------------------------------------------------------------
 
-export function FundingPanel({ funding }: { funding: WalletFunding | null }) {
+/** `lifetime` = BULK's all-time net funding (margin.funding). BULK trims the payment list of very
+ *  busy wallets, so the rows can sum to less: then they're labelled by the period they cover. */
+export function FundingPanel({ funding, lifetime = null }: { funding: WalletFunding | null; lifetime?: number | null }) {
+  const rows = funding ? Object.entries(funding.bySymbol).map(([symbol, v]) => ({ symbol, v })).sort((a, b) => Math.abs(b.v) - Math.abs(a.v)) : [];
+  const markets = usePaged(rows.length, 10, 50);
+  const payments = usePaged(funding?.recent.length ?? 0, 10, 50);
   if (!funding) return <div className="p-10 text-center text-[14px] text-[var(--role-content-subtle)]">Loading funding</div>;
-  const rows = Object.entries(funding.bySymbol).map(([symbol, v]) => ({ symbol, v })).sort((a, b) => Math.abs(b.v) - Math.abs(a.v));
   const max = Math.max(1, ...rows.map((r) => Math.abs(r.v)));
+  const when = (t: number) => new Date(t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  const allTime = lifetime ?? funding.net;
+  const rowsShort = lifetime !== null && Math.abs(lifetime - funding.net) > Math.max(1, Math.abs(lifetime) * 0.01);
+  const oldest = funding.oldest ?? (funding.recent.length ? Math.min(...funding.recent.map((r) => r.timestamp)) : null);
+  const since = rowsShort && oldest ? new Date(oldest).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : null;
   return (
     <>
       <StatStrip items={[
-        { label: 'Net funding', hint: 'All time', value: signed(funding.net), color: pnlColor(funding.net) },
-        { label: 'Paid', value: money(funding.paid) },
-        { label: 'Received', value: money(funding.received) },
-        { label: 'Payments', hint: `${rows.length} markets`, value: funding.count.toLocaleString('en-US') },
+        { label: 'Net funding', hint: 'All time', value: signed(allTime), color: pnlColor(allTime) },
+        { label: 'Paid', hint: rowsShort && since ? `Since ${since}` : 'To the other side', value: money(funding.paid) },
+        { label: 'Received', hint: rowsShort && since ? `Since ${since}` : 'From the other side', value: money(funding.received) },
+        { label: 'Payments', hint: `Across ${rows.length} market${rows.length === 1 ? '' : 's'}`, value: funding.count.toLocaleString('en-US') },
       ]} />
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-px bg-[var(--border-color)]">
-        <Panel title="By market">
-          <div className="p-5 flex flex-col gap-3">
-            {rows.length === 0 && <p className="text-[14px] text-[var(--role-content-subtle)]">No funding yet</p>}
-            {rows.slice(0, 12).map((r) => (
-              <div key={r.symbol}>
-                <div className="flex items-baseline justify-between text-[14px]">
-                  <span className="flex items-center gap-2 text-[var(--role-content)]"><CoinIcon symbol={r.symbol} size={16} />{coinOf(r.symbol)}</span>
-                  <span className="tabular-nums" style={{ color: pnlColor(r.v) }}>{signed(r.v)}</span>
-                </div>
-                <div className="mt-1 h-1 rounded-full bg-[var(--role-surface-raised)] overflow-hidden"><div className="h-full rounded-full" style={{ width: `${(Math.abs(r.v) / max) * 100}%`, background: pnlColor(r.v) }} /></div>
-              </div>
-            ))}
-          </div>
-        </Panel>
-        <Panel title="Latest payments" hint={funding.recent.length ? `Last ${funding.recent.length}` : undefined}>
-          <div className="mt-2 max-h-[460px] overflow-y-auto divide-y divide-[var(--role-line-subtle)]">
-            {funding.recent.map((p, i) => (
-              <div key={`${p.timestamp}-${p.symbol}-${i}`} className="flex items-center justify-between gap-3 px-5 py-2 text-[13px]">
-                <span className="flex items-center gap-2 min-w-0 text-[var(--role-content)]"><CoinIcon symbol={p.symbol} size={16} />{coinOf(p.symbol)}<span className="text-[var(--role-content-subtle)] tabular-nums truncate">{new Date(p.timestamp).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}</span></span>
-                <span className="tabular-nums shrink-0" style={{ color: pnlColor(p.payment) }}>{signed(p.payment)}</span>
-              </div>
-            ))}
-          </div>
-        </Panel>
+      {/* Two tables of the same shape: what each market cost or paid in total, and the latest payments. */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-px bg-[var(--border-color)] border-b border-[var(--border-color)]">
+        <section className="bg-[var(--bg-muted)] min-w-0 flex flex-col">
+          <h2 className="px-5 pt-4 pb-2 text-[15px] text-[var(--role-content)]">By market</h2>
+          <table className="w-full text-[14px]">
+            <thead><tr className="text-[13px] text-[var(--role-content-muted)] border-b border-[var(--border-color)]">
+              <th className="text-left font-normal px-5 py-2.5">Market</th><th className="font-normal px-3 py-2.5" /><th className="text-right font-normal px-5 py-2.5">Net funding</th>
+            </tr></thead>
+            <tbody className="divide-y divide-[var(--role-line-subtle)]">
+              {rows.length === 0 && <tr><td colSpan={3} className="px-5 py-6 text-[var(--role-content-subtle)]">No funding yet</td></tr>}
+              {rows.slice(0, markets.shown).map((r) => (
+                <tr key={r.symbol}>
+                  <td className="px-5 py-3 whitespace-nowrap"><span className="flex items-center gap-2 text-[var(--role-content)]"><CoinIcon symbol={r.symbol} size={18} />{coinOf(r.symbol)}-USD</span></td>
+                  <td className="px-3 py-3 w-[40%]"><div className="h-1.5 rounded-full bg-[var(--role-surface-raised)] overflow-hidden"><div className="h-full rounded-full" style={{ width: `${(Math.abs(r.v) / max) * 100}%`, background: pnlColor(r.v) }} /></div></td>
+                  <td className="px-5 py-3 text-right tabular-nums whitespace-nowrap" style={{ color: pnlColor(r.v) }}>{signed(r.v)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="mt-auto"><MoreFooter {...markets.footer} noun={markets.footer.hidden === 1 ? 'market' : 'markets'} /></div>
+        </section>
+        <section className="bg-[var(--bg-muted)] min-w-0 flex flex-col">
+          <h2 className="px-5 pt-4 pb-2 text-[15px] text-[var(--role-content)]">Latest payments</h2>
+          <table className="w-full text-[14px]">
+            <thead><tr className="text-[13px] text-[var(--role-content-muted)] border-b border-[var(--border-color)]">
+              <th className="text-left font-normal px-5 py-2.5">Market</th><th className="text-left font-normal px-3 py-2.5">Time</th>
+              <th className="text-left font-normal px-3 py-2.5 hidden sm:table-cell">Rate</th><th className="text-right font-normal px-5 py-2.5">Payment</th>
+            </tr></thead>
+            <tbody className="divide-y divide-[var(--role-line-subtle)]">
+              {funding.recent.length === 0 && <tr><td colSpan={4} className="px-5 py-6 text-[var(--role-content-subtle)]">No payments yet</td></tr>}
+              {funding.recent.slice(0, payments.shown).map((p, i) => (
+                <tr key={`${p.timestamp}-${p.symbol}-${i}`}>
+                  <td className="px-5 py-3 whitespace-nowrap"><span className="flex items-center gap-2 text-[var(--role-content)]"><CoinIcon symbol={p.symbol} size={18} />{coinOf(p.symbol)}-USD</span></td>
+                  <td className="px-3 py-3 tabular-nums text-[var(--role-content-muted)] whitespace-nowrap">{when(p.timestamp)}</td>
+                  <td className="px-3 py-3 tabular-nums text-[var(--role-content-muted)] hidden sm:table-cell">{Number.isFinite(p.fundingRate) ? `${(p.fundingRate * 100).toFixed(4)}%` : '—'}</td>
+                  <td className="px-5 py-3 text-right tabular-nums whitespace-nowrap" style={{ color: pnlColor(p.payment) }}>{signed(p.payment)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="mt-auto"><MoreFooter {...payments.footer} noun={payments.footer.hidden === 1 ? 'payment' : 'payments'} /></div>
+        </section>
       </div>
     </>
   );
 }
-
