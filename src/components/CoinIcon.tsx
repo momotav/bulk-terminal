@@ -33,6 +33,7 @@ const LOCAL: Record<string, string> = {
   SUI: '/coins/SUI.svg', TAO: '/coins/TAO.svg', TSLA: '/coins/TSLA.svg', US500: '/coins/US500.svg', XPL: '/coins/XPL.svg',
   XRP: '/coins/XRP.svg', ZEC: '/coins/ZEC.svg',
   ANT: '/coins/ANT.svg', AAPL: '/coins/AAPL.svg', META: '/coins/META.svg',
+  NET: '/coins/NET.svg', VAR: '/coins/VAR.svg', BRENT: '/coins/BRENT.svg', WTI: '/coins/WTI.svg', NGAS: '/coins/NGAS.svg', SILVER: '/coins/SILVER.svg',
   XAU: '/coins/XAU.png',
 };
 

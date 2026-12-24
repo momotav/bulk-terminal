@@ -67,6 +67,8 @@ export const ASSET_CLASSES: readonly { key: AssetClass; label: string }[] = [
 /** Base symbols BULK lists that are equities or equity-like (SPACEX, the US500 index, the SOXL and QQQ ETFs). */
 export const STOCK_COINS: readonly string[] = [
   'NVDA', 'TSLA', 'MSTR', 'MU', 'SNDK', 'SKHYNIX', 'CRCL', 'SPACEX', 'US500', 'SOXL', 'QQQ', 'ANT', 'AAPL', 'META', 'NET',
+  // Commodities (listed Dec 2026): oil, gas and silver sit with TradFi.
+  'BRENT', 'WTI', 'NGAS', 'SILVER',
 ];
 
 /** Human names for the tickers — shown as a hint in pickers and the markets table. */
@@ -85,6 +87,11 @@ export const STOCK_NAMES: Record<string, string> = {
   ANT: 'Anthropic',
   AAPL: 'Apple',
   META: 'Meta',
+  NET: 'Cloudflare',
+  BRENT: 'Brent crude oil',
+  WTI: 'WTI crude oil',
+  NGAS: 'Natural gas',
+  SILVER: 'Silver',
 };
 
 const STOCK_SET = new Set(STOCK_COINS);
