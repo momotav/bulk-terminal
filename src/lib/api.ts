@@ -454,6 +454,8 @@ export interface OrderbookSnapshot {
   bids: OrderbookLevel[];
   asks: OrderbookLevel[];
   stats: OrderbookStats;
+  /** true: the whole live book (every level); false/absent: only BULK's REST top 20. */
+  full?: boolean;
   // Present and true when the backend served the last-known-good book because
   // the live upstream was momentarily unavailable (e.g. BULK rate-limiting).
   stale?: boolean;

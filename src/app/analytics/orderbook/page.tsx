@@ -1780,6 +1780,18 @@ export default function OrderBookPage() {
         </div>
       </NoteSection>
 
+      {book && mid != null && (() => {
+        const rows = distanceRows(book, mid);
+        const r10 = rows.find((r) => r.bp === 10), r100 = rows.find((r) => r.bp === 100);
+        return (
+          <NoteSection title="Liquidity at every distance from the mid"
+            lead={<>Bids and asks resting within each distance of the mid, from the top of the book out to 1%.{r10 && r100 ? <> <b className="font-medium text-[var(--text-primary)]">{r10.atLeast ? 'At least ' : ''}${formatCompact(r10.bid + r10.ask)}</b> within ±10bp, <b className="font-medium text-[var(--text-primary)]">{r100.atLeast ? 'at least ' : ''}${formatCompact(r100.bid + r100.ask)}</b> within ±1%.</> : null}</>}
+            note={<>Counted level by level from BULK&apos;s full live order book: the dollar value (price × size) of every bid at or above, and every ask at or below, the given distance from the mid. 1bp is 0.01%. &quot;At least&quot; means the book we received ends inside that distance.</>}>
+            <DistanceLadder rows={rows} />
+          </NoteSection>
+        );
+      })()}
+
       {book && (
         <NoteSection title="Spread at every size" lead={<>What a round trip costs as the size grows, with the best bid and ask, mark against the oracle, and depth on each side.</>}>
           <LiquidityCard coin={coin} book={book} impact={impact} />
@@ -1829,5 +1841,74 @@ function NoteSection({ title, lead, note, className, children }: { title: React.
       </div>
       {children}
     </section>
+  );
+}
+
+// ── Liquidity at every distance ─────────────────────────────────────────────
+
+const DISTANCES = [0, 0.1, 0.25, 0.5, 1, 2, 5, 10, 25, 50, 100] as const; // bp; 0 = best level only
+type DistRow = { bp: number; bid: number; ask: number; atLeast: boolean };
+
+/** Dollar depth on each side within each distance of the mid, from the full book. */
+function distanceRows(book: OrderbookSnapshot, mid: number): DistRow[] {
+  const usdOf = (l: OrderbookLevel) => l.px * l.sz;
+  // A partial book (BULK's REST top 20, or the 500-level cap) can end inside a band: then the
+  // figure is a floor. The whole live book ending inside a band just means no more orders.
+  const bidsEnd = book.bids.length ? book.bids[book.bids.length - 1].px : mid;
+  const asksEnd = book.asks.length ? book.asks[book.asks.length - 1].px : mid;
+  const partial = (n: number) => !book.full || n >= 500;
+  return DISTANCES.map((bp) => {
+    if (bp === 0) return { bp, bid: book.bids[0] ? usdOf(book.bids[0]) : 0, ask: book.asks[0] ? usdOf(book.asks[0]) : 0, atLeast: false };
+    const lo = mid * (1 - bp / 1e4), hi = mid * (1 + bp / 1e4);
+    const bid = book.bids.filter((l) => l.px >= lo).reduce((t, l) => t + usdOf(l), 0);
+    const ask = book.asks.filter((l) => l.px <= hi).reduce((t, l) => t + usdOf(l), 0);
+    const atLeast = (partial(book.bids.length) && bidsEnd >= lo) || (partial(book.asks.length) && asksEnd <= hi);
+    return { bp, bid, ask, atLeast };
+  });
+}
+
+function DistanceLadder({ rows }: { rows: DistRow[] }) {
+  const max = Math.max(1, ...rows.map((r) => Math.max(r.bid, r.ask)));
+  const label = (bp: number) => (bp === 0 ? 'Top of book' : `±${bp}bp`);
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[720px] text-[14px] tabular-nums">
+        <thead>
+          <tr className="border-b border-[var(--border-color)] text-[12px] text-[var(--text-tertiary)]">
+            <th className="py-2 pr-3 text-left font-normal">Bids</th>
+            <th className="w-[30%] py-2 font-normal" />
+            <th className="py-2 px-3 text-center font-normal">From mid</th>
+            <th className="w-[30%] py-2 font-normal" />
+            <th className="py-2 pl-3 text-right font-normal">Asks</th>
+            <th className="py-2 pl-6 text-right font-normal">Both sides</th>
+            <th className="py-2 pl-6 text-right font-normal">Bid / ask</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => {
+            const total = r.bid + r.ask;
+            const share = total > 0 ? r.bid / total : 0.5;
+            const tilt = share > 0.55 ? 'var(--pos)' : share < 0.45 ? 'var(--neg)' : 'var(--text-secondary)';
+            const hot = r.bp === 10;
+            const pre = r.atLeast ? '≥ ' : '';
+            return (
+              <tr key={r.bp} className={cn('border-b border-[var(--border-color)]/60', hot && 'bg-[var(--bg-muted)]')}>
+                <td className="py-2.5 pr-3 text-left text-[var(--text-primary)]">{pre}${formatCompact(r.bid)}</td>
+                <td className="py-2.5">
+                  <div className="flex justify-end"><span className="h-2 rounded-l-sm" style={{ width: `${(r.bid / max) * 100}%`, minWidth: r.bid > 0 ? 2 : 0, background: 'var(--pos)', opacity: 0.75 }} /></div>
+                </td>
+                <td className={cn('whitespace-nowrap px-3 py-2.5 text-center', hot ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>{label(r.bp)}</td>
+                <td className="py-2.5">
+                  <div className="flex"><span className="h-2 rounded-r-sm" style={{ width: `${(r.ask / max) * 100}%`, minWidth: r.ask > 0 ? 2 : 0, background: 'var(--neg)', opacity: 0.75 }} /></div>
+                </td>
+                <td className="py-2.5 pl-3 text-right text-[var(--text-primary)]">{pre}${formatCompact(r.ask)}</td>
+                <td className="py-2.5 pl-6 text-right text-[var(--text-secondary)]">{pre}${formatCompact(total)}</td>
+                <td className="py-2.5 pl-6 text-right" style={{ color: tilt }}>{Math.round(share * 100)} / {100 - Math.round(share * 100)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
