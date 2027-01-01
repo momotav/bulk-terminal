@@ -124,6 +124,12 @@ export class WrappedMusic {
     // To bring it back: this.startCrackle(); this.nextTime = ctx.currentTime + 0.1; this.timer = window.setInterval(() => this.schedule(), 25);
   }
 
+  /** Pause: everything (the song, the effects) holds where it is; unpause carries on from there. */
+  hold(on: boolean) {
+    if (!this.ctx) return;
+    void (on ? this.ctx.suspend() : this.ctx.resume());
+  }
+
   stop() {
     this.stopClip(0.4);
     this.sfxOn = false;

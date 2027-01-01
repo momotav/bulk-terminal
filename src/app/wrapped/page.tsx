@@ -14,8 +14,7 @@ export default function WrappedLanding() {
     <div className="relative flex min-h-[calc(100vh-57px)] items-center justify-center overflow-hidden px-4">
       <div className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(50% 45% at 70% 20%, rgb(var(--pos-rgb) / 0.14), transparent 70%), radial-gradient(45% 40% at 20% 90%, rgb(var(--p-text) / 0.06), transparent 70%)' }} />
       <div className="relative w-full max-w-[560px] text-center">
-        <div className="text-[12px] uppercase tracking-[0.22em] text-[var(--text-secondary)]">BULK · Season 1</div>
-        <h1 className="mt-4 text-[64px] font-medium leading-none tracking-[-0.02em] text-[var(--text-primary)] sm:text-[84px]">Wrapped<span className="text-[var(--pos)]">.</span></h1>
+        <h1 className="text-[64px] font-medium leading-none tracking-[-0.02em] text-[var(--text-primary)] sm:text-[84px]">Wrapped</h1>
         <p className="mx-auto mt-5 max-w-[420px] text-[16px] leading-relaxed text-[var(--text-secondary)]">Your season on BULK: the volume, your market, your hour, your best trade. Paste a wallet to watch it.</p>
         <form className="mt-8 flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (valid) router.push(`/wrapped/${addr.trim()}`); }}>
           <input value={addr} onChange={(e) => setAddr(e.target.value)} placeholder="Wallet address" spellCheck={false} autoFocus

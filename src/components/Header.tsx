@@ -23,14 +23,13 @@ const navItems = [
 // quotes escaped on the server only, which broke hydration for the whole page.
 const WRAPPED_PILL_CSS = `.wrapped-pill{color:var(--text-primary);background:linear-gradient(var(--bg-base),var(--bg-base)) padding-box,linear-gradient(110deg,#E4B95B,#F6E3B0 40%,#C8912E 70%,#E4B95B) border-box;border:1px solid transparent;box-shadow:0 0 18px rgba(228,185,91,.22)} .wrapped-pill:hover{box-shadow:0 0 26px rgba(228,185,91,.38)} .wrapped-pill::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(100deg,transparent 30%,rgba(228,185,91,.28) 50%,transparent 70%);transform:translateX(-120%);animation:wrapped-shine 3.2s ease-in-out infinite} @keyframes wrapped-shine{0%,35%{transform:translateX(-120%)}75%,100%{transform:translateX(120%)}} @media (prefers-reduced-motion: reduce){.wrapped-pill::after{animation:none}}`;
 
-/** The Wrapped 2026 pill: gold edge, a slow shimmer and a live dot, so it's the first thing the eye
+/** The Wrapped 2026 pill: gold edge and a slow shimmer, so it's the first thing the eye
  *  finds in the bar. Its keyframes live here (not in globals.css) so it ships on its own. */
 function WrappedPill({ active, onClick, block = false, compact = false }: { active: boolean; onClick?: () => void; block?: boolean; compact?: boolean }) {
   return (
     <Link href="/wrapped" onClick={onClick} aria-current={active ? 'page' : undefined}
       className={`wrapped-pill relative isolate inline-flex items-center gap-2 overflow-hidden rounded-full font-medium ${block ? 'w-full justify-center px-4 py-3 text-sm' : compact ? 'px-2.5 py-1 text-[13px]' : 'ml-1 px-3 py-1.5 text-sm'}`}>
       <style dangerouslySetInnerHTML={{ __html: WRAPPED_PILL_CSS }} />
-      <span className="relative flex h-1.5 w-1.5"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#E4B95B] opacity-70" /><span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#E4B95B]" /></span>
       {compact ? 'Wrapped' : 'Wrapped 2026'}
     </Link>
   );

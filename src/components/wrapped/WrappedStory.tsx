@@ -12,13 +12,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import Link from 'next/link';
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion, useTransform } from 'framer-motion';
 import { toPng } from 'html-to-image';
-import { X, Download, RotateCcw, Pause, Play, Volume2, VolumeX, Sun, Moon, Video } from 'lucide-react';
+import { X, Download, RotateCcw, Pause, Play, Volume2, VolumeX, Sun, Moon } from 'lucide-react';
 import { analytics, formatAddress, formatCompact, type Candle, type ClosedPosition } from '@/lib/api';
 import { BulkAvatar } from '@/components/BulkAvatar';
 import { CoinIcon } from '@/components/CoinIcon';
 import { formatPx } from '@/lib/walletFormat';
 import { CLUB_ORDER, CLUBS, SEASON_END, SEASON_START, holdText, hourText, percentile, type ClubId, type WrappedStats } from '@/lib/wrapped';
 import { WrappedMusic, type Sfx, type SfxOpts } from '@/lib/wrappedAudio';
+import { exportSlideVideo } from '@/lib/slideExport';
 
 // ── BULK palette ──────────────────────────────────────────────────────────────
 
@@ -791,7 +792,13 @@ function Fireworks() {
         sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0, max: 60 + Math.random() * 40, c: Math.random() < 0.18 ? (light ? '#E4B95B' : '#F6EEDC') : c, r: 1.1 + Math.random() * 1.1 });
       }
     };
-    const draw = (t: number) => {
+    // Time comes from performance.now() and the sparks move in 60Hz steps, so they keep the same
+    // speed at any frame rate, and the slide-video export (which steps that clock) gets them right.
+    let last = performance.now();
+    const draw = () => {
+      const t = performance.now();
+      const steps = Math.min(8, Math.round((t - last) / (1000 / 60)));
+      last += steps * (1000 / 60);
       // A clean canvas every frame; each spark draws its own short streak, so nothing is left behind.
       ctx.globalCompositeOperation = 'source-over';
       ctx.clearRect(0, 0, w, h);
@@ -799,7 +806,7 @@ function Fireworks() {
       ctx.globalCompositeOperation = light ? 'source-over' : 'lighter';
       for (let k = sparks.length - 1; k >= 0; k--) {
         const p = sparks[k];
-        p.life++; p.vy += 0.03; p.vx *= 0.985; p.vy *= 0.985; p.x += p.vx; p.y += p.vy;
+        for (let st = 0; st < steps; st++) { p.life++; p.vy += 0.03; p.vx *= 0.985; p.vy *= 0.985; p.x += p.vx; p.y += p.vy; }
         const a = Math.max(0, 1 - p.life / p.max);
         if (a <= 0) { sparks.splice(k, 1); continue; }
         ctx.globalAlpha = a; ctx.strokeStyle = p.c; ctx.lineWidth = p.r * 1.6; ctx.lineCap = 'round';
@@ -1204,9 +1211,16 @@ export function WrappedStory({ stats, portfolio = null }: { stats: WrappedStats;
   const [starting, setStarting] = useState(false);
   const cardEl = useRef<HTMLDivElement>(null);
   const [replay, setReplay] = useState(0);
-  const [recording, setRecording] = useState(false);
-  const [canRecord, setCanRecord] = useState(false);
-  useEffect(() => { setCanRecord(!!navigator.mediaDevices?.getDisplayMedia && typeof MediaRecorder !== 'undefined'); }, []);
+  // Slide video export (see lib/slideExport): progress 0..1 per phase while it runs.
+  const [exporting, setExporting] = useState<{ p: number } | null>(null);
+  const [canExport, setCanExport] = useState(false);
+  useEffect(() => { setCanExport(typeof MediaRecorder !== 'undefined' && typeof HTMLCanvasElement.prototype.captureStream === 'function'); }, []);
+  // Big screens (2K/4K): the story scales up as one piece instead of sitting small in the middle.
+  const [zoom, setZoom] = useState(1);
+  useEffect(() => {
+    const fit = () => setZoom(window.innerWidth < 640 ? 1 : Math.max(1, Math.min((window.innerHeight * 0.92) / 860, (window.innerWidth - 48) / 480)));
+    fit(); window.addEventListener('resize', fit); return () => window.removeEventListener('resize', fit);
+  }, []);
   const accent = useCallback(() => music.current?.accent(true), []);
   const slides = useMemo(() => slidesFor(stats, accent), [stats, accent, theme]); // eslint-disable-line react-hooks/exhaustive-deps
   const total = slides.length + 2; // intro + slides + summary
@@ -1346,92 +1360,68 @@ export function WrappedStory({ stats, portfolio = null }: { stats: WrappedStats;
   const chrome = xmas ? XC.cream2 : C.ink2;
   const blur = () => (document.activeElement as HTMLElement | null)?.blur();
 
-  // Save the current slide as a video with its song. The browser records this tab (it asks first),
-  // cropped to the story card where Region Capture exists (Chrome, Edge); the controls hide, the
-  // slide replays from the start with its song, and the file downloads when the slide ends.
-  const recordSlide = async () => {
-    if (recording || (!slide && !onSummary) || !cardEl.current) return;
+  // Save the current slide as a video with its song: replayed on a controlled clock and drawn
+  // frame by frame, like "Save image" (no screen recording, no permission prompt).
+  // Pausing the story pauses its song too (and unpausing carries on where it stopped).
+  useEffect(() => { if (!exporting) music.current?.hold(paused); }, [paused, exporting]);
+
+  const saveSlideVideo = async () => {
+    if (exporting || (!slide && !onSummary) || !cardEl.current) return;
     const key = slide?.key ?? 'summary';
-    const ms = slide ? slide.ms : 10000;
-    let screen: MediaStream;
+    const wasPaused = paused;
+    setPaused(true);
+    music.current?.stopClip(0.2);
+    const fx = FX; FX = null; // sound effects stay out of the export (and off the speakers while it runs)
+    setExporting({ p: 0 });
     try {
-      screen = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false, preferCurrentTab: true, selfBrowserSurface: 'include' } as DisplayMediaStreamOptions);
-    } catch { return; } // cancelled
-    // The tab is captured whole and the card is cut out of it frame by frame onto a canvas, so
-    // the video has the card's own shape at full resolution. (The browser's region crop kept
-    // the first frame's size and squeezed the card, cutting off its bottom.)
-    const video = document.createElement('video');
-    video.muted = true; video.playsInline = true; video.srcObject = screen;
-    await video.play().catch(() => undefined);
-    for (let k = 0; k < 40 && !video.videoWidth; k++) await new Promise((r) => window.setTimeout(r, 50));
-    const canvas = document.createElement('canvas');
-    const g = canvas.getContext('2d');
-    if (!g || !video.videoWidth) { screen.getTracks().forEach((t) => t.stop()); return; }
-    const place = () => {
-      const r = cardEl.current!.getBoundingClientRect();
-      // The tab capture is the visible page scaled evenly, so one factor maps page px to capture px.
-      const k = video.videoWidth / window.innerWidth;
-      return { sx: r.left * k, sy: r.top * k, sw: r.width * k, sh: r.height * k };
-    };
-    const first = place();
-    canvas.width = Math.round(first.sw / 2) * 2; canvas.height = Math.round(first.sh / 2) * 2;
-    const draw = () => { const q = place(); g.drawImage(video, q.sx, q.sy, q.sw, q.sh, 0, 0, canvas.width, canvas.height); };
-    if (!sound) { setSound(true); try { localStorage.setItem(SOUND_KEY, 'on'); } catch { /* ignore */ } }
-    music.current ??= new WrappedMusic(); await music.current.start(); FX = music.current;
-    const audio = music.current.recordStream();
-    const stream = new MediaStream([...canvas.captureStream(30).getVideoTracks(), ...(audio?.getAudioTracks() ?? [])]);
-    const mime = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t)) ?? '';
-    const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 10_000_000 } : undefined);
-    const chunks: Blob[] = [];
-    let pump = 0;
-    rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-    rec.onstop = () => {
-      window.clearInterval(pump);
-      screen.getTracks().forEach((t) => t.stop());
-      setRecording(false);
-      const blob = new Blob(chunks, { type: rec.mimeType || 'video/webm' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `bulk-wrapped-${key}.${(rec.mimeType || '').includes('mp4') ? 'mp4' : 'webm'}`;
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-    };
-    screen.getVideoTracks()[0].addEventListener('ended', () => { if (rec.state !== 'inactive') rec.stop(); }); // "Stop sharing"
-    setRecording(true); setPaused(false);
-    await new Promise((r) => window.setTimeout(r, 450)); // the capture settles, the controls hide
-    music.current.stopClip(0.01);
-    setElapsed(0); setReplay((n) => n + 1); // replay the slide from its start
-    await new Promise((r) => window.setTimeout(r, 1000)); // past the fade-in, so the video opens sharp
-    setElapsed(0);
-    draw(); pump = window.setInterval(draw, 1000 / 30);
-    rec.start(250);
-    const url = songFor(slide?.key, onSummary);
-    if (url) void music.current.playClip(url, slide?.key === 'city' ? 0.4 : undefined);
-    window.setTimeout(() => { if (rec.state !== 'inactive') rec.stop(); }, Math.max(3000, ms - 900));
+      const out = await exportSlideVideo({
+        node: cardEl.current,
+        ms: (slide ? slide.ms : 8000) - 300,
+        restart: () => { setElapsed(0); setReplay((n) => n + 1); },
+        filter: (n) => !n.dataset?.exportHide,
+        song: songFor(slide?.key, onSummary),
+        songVolume: slide?.key === 'city' ? 0.4 : 0.7,
+        onProgress: (p) => setExporting({ p }),
+      });
+      if (out) {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(out.blob);
+        a.download = `bulk-wrapped-${key}.${out.ext}`;
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+      }
+    } finally {
+      FX = fx;
+      setExporting(null);
+      setPaused(wasPaused);
+      setElapsed(0); setReplay((n) => n + 1);
+      syncClip(sound);
+    }
   };
   const iconBtn = 'flex h-8 w-8 items-center justify-center rounded-full outline-none transition-colors focus-visible:ring-1 focus-visible:ring-current';
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center" style={{ background: C.stage }}>
       <motion.div className="pointer-events-none absolute inset-0" animate={{ background: `radial-gradient(60% 50% at 50% 40%, ${C.glow(t, 0.18)}, transparent 70%)` }} transition={{ duration: 1.2 }} />
+      <div className="w-full sm:w-auto" style={{ zoom }}>
       <div ref={cardEl} className="relative flex h-[100dvh] w-full flex-col overflow-hidden sm:h-[min(92dvh,860px)] sm:w-[min(100vw,480px)] sm:rounded-[28px]"
         style={{ background: C.card, border: `1px solid ${C.line}`, boxShadow: C.mode === 'light' ? '0 30px 80px rgba(84,74,76,0.18)' : '0 30px 80px rgba(0,0,0,0.5)' }}>
         <Backdrop t={t} />
         <AnimatePresence>{xmas && <NewYearBackdrop key="newyear" />}</AnimatePresence>
-        <div className="relative z-10 flex gap-1 px-4 pt-4 transition-opacity" style={{ opacity: recording ? 0 : 1 }}>
+        <div data-export-hide="1" className="relative z-10 flex gap-1 px-4 pt-4">
           {Array.from({ length: total - 1 }, (_, k0) => { const k = k0 + 1; return (
             <span key={k} className="h-[3px] flex-1 overflow-hidden rounded-full" style={{ background: xmas ? XC.line : C.line }}>
               <span className="block h-full rounded-full" style={{ background: xmas ? XC.cream : C.ink, width: k < i ? '100%' : k === i ? (onSummary ? '100%' : `${slide ? (elapsed / slide.ms) * 100 : 0}%`) : '0%' }} />
             </span>
           ); })}
         </div>
-        <div className="relative z-10 flex items-center justify-between px-4 pt-3 transition-opacity" style={{ opacity: recording ? 0 : 1 }}>
+        <div data-export-hide="1" className="relative z-10 flex items-center justify-between px-4 pt-3">
           <div className="flex items-center gap-2 text-[13px]" style={{ color: chrome }}>
             <span className="flex h-6 w-6 overflow-hidden rounded-full"><BulkAvatar seed={stats.address} size={24} round /></span>
             {stats.name ?? formatAddress(stats.address)}
           </div>
           <div className="flex items-center gap-1" style={{ color: chrome }}>
-            {canRecord && started && (slide || onSummary) && <button type="button" onClick={() => { void recordSlide(); blur(); }} aria-label="Save this slide as a video" title="Save this slide as a video, with its song" className={iconBtn}><Video className="h-4 w-4" /></button>}
+            {canExport && started && (slide || onSummary) && <button type="button" onClick={() => { void saveSlideVideo(); blur(); }} disabled={!!exporting} aria-label="Download this slide as a video" title="Download this slide as a video, with its song" className={iconBtn}><Download className="h-4 w-4" /></button>}
             <button type="button" onClick={() => { setTheme((x) => (x === 'dark' ? 'light' : 'dark')); blur(); }} aria-label="Switch theme" className={iconBtn}>{theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button>
             {started && <button type="button" onClick={() => { void toggleSound(); blur(); }} aria-label={sound ? 'Mute' : 'Sound on'} className={iconBtn}>{sound ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}</button>}
             {slide && <button type="button" onClick={() => { setPaused((p) => !p); blur(); }} aria-label={paused ? 'Play' : 'Pause'} className={iconBtn}>{paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}</button>}
@@ -1448,9 +1438,8 @@ export function WrappedStory({ stats, portfolio = null }: { stats: WrappedStats;
                 <div className="flex h-full flex-col justify-between">
                   <div />
                   <div className="space-y-5">
-                    <Kicker>BULK Season 1</Kicker>
                     <div className="font-medium leading-[0.95] tracking-[-0.03em]" style={{ color: C.ink, fontSize: huge(26, 130) }}>
-                      <Words text="Wrapped" delay={0.2} /><motion.span style={{ color: C.pos }} initial={{ opacity: 0, scale: 0 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: 0.9, type: 'spring', stiffness: 500, damping: 14 }} className="inline-block">.</motion.span>
+                      <Words text="Wrapped" delay={0.2} />
                     </div>
                     <Line delay={0.8}>{stats.accounts > 1
                       ? `${stats.name ?? formatAddress(stats.address)}, this is your whole portfolio on BULK: ${stats.accounts} accounts added up, every trade from mainnet day one to the end of 2026.`
@@ -1495,6 +1484,21 @@ export function WrappedStory({ stats, portfolio = null }: { stats: WrappedStats;
           </AnimatePresence>
         </div>
       </div>
+      </div>
+      {exporting && (
+        // Covers the story while the video is drawn frame by frame underneath (that stepping
+        // is what ends up in the file, not something to watch).
+        <div className="fixed inset-0 z-[80] flex items-center justify-center px-6" style={{ background: C.stage }}>
+          <div className="w-full max-w-[320px] text-center">
+            <div className="text-[18px] font-medium" style={{ color: C.ink }}>Making your video</div>
+            <div className="mt-1 text-[13px]" style={{ color: C.ink3 }}>{slide ? 'This slide, with its song' : 'Your card, with its song'}</div>
+            <div className="mt-5 h-1.5 overflow-hidden rounded-full" style={{ background: C.line }}>
+              <div className="h-full rounded-full transition-[width] duration-200" style={{ width: `${exporting.p * 100}%`, background: C.ink }} />
+            </div>
+            <div className="mt-2 text-[12px] tabular-nums" style={{ color: C.ink3 }}>{Math.round(exporting.p * 100)}%</div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
