@@ -80,7 +80,13 @@ const tone = (v: number): Tone => (v > 0 ? 'pos' : v < 0 ? 'neg' : 'neutral');
 
 // ── motion pieces ─────────────────────────────────────────────────────────────
 
-const rise = (i: number) => ({ initial: { opacity: 0, y: 22, filter: 'blur(8px)' }, animate: { opacity: 1, y: 0, filter: 'blur(0px)' }, transition: { delay: 0.15 + i * 0.16, duration: 0.7, ease: EASE } });
+/** Phones (touch screens, or narrow ones): the story drops its costliest effects there (animated
+ *  blur filters, the film grain, blended fireworks), which a phone's GPU can't repaint at 60fps.
+ *  Safe to read at load: the story only renders in the browser, after the wallet has loaded. */
+const LITE = typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 640);
+const rise = (i: number) => (LITE
+  ? { initial: { opacity: 0, y: 22 }, animate: { opacity: 1, y: 0 }, transition: { delay: 0.15 + i * 0.16, duration: 0.7, ease: EASE } }
+  : { initial: { opacity: 0, y: 22, filter: 'blur(8px)' }, animate: { opacity: 1, y: 0, filter: 'blur(0px)' }, transition: { delay: 0.15 + i * 0.16, duration: 0.7, ease: EASE } });
 
 /** Text that arrives word by word, each one sharpening out of a blur. */
 function Words({ text, delay = 0 }: { text: string; delay?: number }) {
@@ -88,7 +94,7 @@ function Words({ text, delay = 0 }: { text: string; delay?: number }) {
   return (
     <span>
       {words.map((w, i) => (
-        <motion.span key={i} className="inline-block whitespace-pre" initial={{ opacity: 0, y: '0.35em', filter: 'blur(10px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+        <motion.span key={i} className="inline-block whitespace-pre" initial={LITE ? { opacity: 0, y: '0.35em' } : { opacity: 0, y: '0.35em', filter: 'blur(10px)' }} animate={LITE ? { opacity: 1, y: 0 } : { opacity: 1, y: 0, filter: 'blur(0px)' }}
           transition={{ delay: delay + i * 0.07, duration: 0.6, ease: EASE }}>{w}{i < words.length - 1 ? ' ' : ''}</motion.span>
       ))}
     </span>
@@ -133,19 +139,27 @@ function Backdrop({ t }: { t: Tone }) {
   const reduce = useReducedMotion();
   const dark = C.mode === 'dark';
   const fields = [
-    { c: C.glow(t, dark ? (t === 'neutral' ? 0.34 : 0.55) : (t === 'neutral' ? 0.3 : 0.42)), w: '85%', x: ['40%', '10%', '35%'], y: ['-25%', '-5%', '-15%'], d: 19 },
-    { c: C.glow('neutral', dark ? 0.26 : 0.22), w: '75%', x: ['-30%', '-5%', '-20%'], y: ['55%', '35%', '65%'], d: 23 },
-    { c: C.glow(t === 'neutral' ? 'neutral' : t, dark ? 0.2 : 0.18), w: '60%', x: ['55%', '30%', '60%'], y: ['60%', '80%', '45%'], d: 29 },
+    { c: C.glow(t, dark ? (t === 'neutral' ? 0.34 : 0.55) : (t === 'neutral' ? 0.3 : 0.42)), w: 85, x: [40, 10, 35], y: [-25, -5, -15], d: 19 },
+    { c: C.glow('neutral', dark ? 0.26 : 0.22), w: 75, x: [-30, -5, -20], y: [55, 35, 65], d: 23 },
+    { c: C.glow(t === 'neutral' ? 'neutral' : t, dark ? 0.2 : 0.18), w: 60, x: [55, 30, 60], y: [60, 80, 45], d: 29 },
   ];
+  // Soft glows that drift. Each is a radial gradient (soft edge built in, no blur filter) parked
+  // at the top-left and moved with transforms, so the GPU just slides an already-painted layer.
+  // (They used to be blur(70px) circles moved by left/top, which re-laid-out and re-blurred all
+  // three every frame: fine on a laptop, a stutter on a phone.) Moves are in % of the glow's own
+  // size, converted from the old % of the card (the card is about 1.8x taller than wide).
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden">
-      {fields.map((f, k) => (
-        <motion.div key={k} className="absolute rounded-full" style={{ width: f.w, aspectRatio: '1', filter: 'blur(70px)' }}
-          initial={{ left: f.x[0], top: f.y[0] }}
-          animate={reduce ? { background: f.c } : { left: f.x, top: f.y, background: f.c }}
-          transition={{ left: { duration: f.d, repeat: Infinity, repeatType: 'mirror', ease: 'easeInOut' }, top: { duration: f.d * 0.8, repeat: Infinity, repeatType: 'mirror', ease: 'easeInOut' }, background: { duration: 1.4 } }} />
-      ))}
-      <div className="wr-grain absolute inset-[-20%]" style={{ opacity: dark ? 0.14 : 0.1 }} />
+      {fields.map((f, k) => {
+        const X = f.x.map((v) => `${(v / f.w) * 100}%`), Y = f.y.map((v) => `${((v * 1.8) / f.w) * 100}%`);
+        return (
+          <motion.div key={k} className="absolute left-0 top-0 rounded-full" style={{ width: `${f.w * 1.5}%`, aspectRatio: '1', marginLeft: `-${f.w * 0.25}%`, marginTop: `-${f.w * 0.25}%`, willChange: 'transform' }}
+            initial={{ x: X[0], y: Y[0] }}
+            animate={reduce ? { background: `radial-gradient(closest-side, ${f.c}, transparent)` } : { x: X, y: Y, background: `radial-gradient(closest-side, ${f.c}, transparent)` }}
+            transition={{ x: { duration: f.d, repeat: Infinity, repeatType: 'mirror', ease: 'easeInOut' }, y: { duration: f.d * 0.8, repeat: Infinity, repeatType: 'mirror', ease: 'easeInOut' }, background: { duration: 1.4 } }} />
+        );
+      })}
+      {!LITE && <div className="wr-grain absolute inset-[-20%]" style={{ opacity: dark ? 0.14 : 0.1 }} />}
     </div>
   );
 }
@@ -779,7 +793,7 @@ function Fireworks() {
     const cv = ref.current; if (!cv) return;
     const ctx = cv.getContext('2d'); if (!ctx) return;
     let w = 0, h = 0, raf = 0, next = 0;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const dpr = Math.min(LITE ? 1.25 : 2, window.devicePixelRatio || 1);
     const resize = () => { w = cv.offsetWidth; h = cv.offsetHeight; cv.width = w * dpr; cv.height = h * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
     resize();
     const COLORS = light ? ['#B8862B', '#D4A23C', '#C8353A', '#8E6A2A'] : ['#F6EEDC', '#E4B95B', '#F3C98B', '#E5484D'];
@@ -819,7 +833,7 @@ function Fireworks() {
     window.addEventListener('resize', resize);
     return () => { cancelAnimationFrame(raf); window.removeEventListener('resize', resize); };
   }, [reduce, light]);
-  return <canvas ref={ref} className="pointer-events-none absolute inset-0 h-full w-full" style={{ mixBlendMode: C.mode === 'light' ? 'multiply' : 'screen' }} />;
+  return <canvas ref={ref} className="pointer-events-none absolute inset-0 h-full w-full" style={{ mixBlendMode: LITE ? undefined : C.mode === 'light' ? 'multiply' : 'screen' }} />;
 }
 
 /** The New Year room: a warm dark night, a low golden glow, vignette, grain and fireworks. */
@@ -832,7 +846,7 @@ function NewYearBackdrop() {
         animate={{ opacity: [0.55, 0.85, 0.65, 0.9, 0.6] }} transition={{ duration: 4.5, repeat: Infinity, ease: 'easeInOut' }} />
       <Fireworks />
       <div className="absolute inset-0" style={{ background: light ? 'radial-gradient(120% 90% at 50% 45%, transparent 60%, rgba(140,110,60,0.18))' : 'radial-gradient(120% 90% at 50% 45%, transparent 55%, rgba(6,4,3,0.6))' }} />
-      <div className="wr-grain absolute inset-[-20%]" style={{ opacity: 0.2 }} />
+      {!LITE && <div className="wr-grain absolute inset-[-20%]" style={{ opacity: 0.2 }} />}
     </motion.div>
   );
 }
@@ -1432,8 +1446,8 @@ export function WrappedStory({ stats, portfolio = null }: { stats: WrappedStats;
         <div className="relative z-10 min-h-0 flex-1 select-none overflow-y-auto px-7 pb-7 pt-6" style={{ containerType: 'inline-size' }} onPointerDown={slide ? onDown : undefined} onPointerUp={slide ? onUp : undefined} onPointerCancel={() => setPaused(false)}>
           <AnimatePresence mode="wait">
             <motion.div key={`${onIntro ? 'intro' : onSummary ? 'summary' : slide!.key}-${theme}-${replay}`} className="h-full"
-              initial={{ opacity: 0, scale: 1.04, filter: 'blur(14px)' }} animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
-              exit={{ opacity: 0, scale: 0.97, filter: 'blur(10px)', transition: { duration: 0.25 } }} transition={{ duration: 0.55, ease: EASE }}>
+              initial={LITE ? { opacity: 0, scale: 1.03 } : { opacity: 0, scale: 1.04, filter: 'blur(14px)' }} animate={LITE ? { opacity: 1, scale: 1 } : { opacity: 1, scale: 1, filter: 'blur(0px)' }}
+              exit={LITE ? { opacity: 0, scale: 0.98, transition: { duration: 0.25 } } : { opacity: 0, scale: 0.97, filter: 'blur(10px)', transition: { duration: 0.25 } }} transition={{ duration: 0.55, ease: EASE }}>
               {onIntro ? (
                 <div className="flex h-full flex-col justify-between">
                   <div />
