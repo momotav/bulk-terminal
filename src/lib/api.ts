@@ -1757,11 +1757,12 @@ export const wallet = {
   // unrelated positions to render one wallet's BTC-only history.
   async getClosedPositions(
     address: string,
-    opts: { symbol?: string; limit?: number } = {}
+    opts: { symbol?: string; limit?: number; deep?: boolean } = {}
   ): Promise<{ positions: ClosedPosition[]; partial?: boolean; oldestClosedAt?: number | null }> {
     const params = new URLSearchParams();
     if (opts.symbol) params.set('symbol', opts.symbol);
     if (opts.limit) params.set('limit', String(opts.limit));
+    if (opts.deep) params.set('deep', '1'); // up to 10,000 closed trades instead of 3,000 (Wrapped)
     const qs = params.toString();
     return request(
       `/api/wallet/${address}/closed-positions${qs ? `?${qs}` : ''}`
