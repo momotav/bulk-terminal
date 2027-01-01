@@ -1099,8 +1099,7 @@ function slidesFor(s: WrappedStats, onAccent: () => void): Slide[] {
     const green = s.pnl >= 0;
     out.push({ key: 'newyear', scene: 'newyear', tone: 'neutral', mood: 0.8, ms: 16000, body: (
       <div className="flex h-full min-h-[560px] flex-col" style={{ color: XC.cream }}>
-        <motion.div {...rise(0)} className="text-[12px] uppercase tracking-[0.22em]" style={{ color: XC.cream2 }}>Season 1 is a wrap</motion.div>
-        <div className="mt-3 whitespace-nowrap font-medium leading-[0.95] tracking-[-0.02em]" style={{ fontSize: huge(20, 104), textShadow: C.mode === 'light' ? '0 0 30px rgba(212,162,60,0.35)' : '0 0 30px rgba(228,185,91,0.35)' }}>
+        <div className="whitespace-nowrap font-medium leading-[0.95] tracking-[-0.02em]" style={{ fontSize: huge(20, 104), textShadow: C.mode === 'light' ? '0 0 30px rgba(212,162,60,0.35)' : '0 0 30px rgba(228,185,91,0.35)' }}>
           <Fx play={[...'Happy 2027'.split('').filter((ch) => ch !== ' ').map((_, k): [Sfx, number, SfxOpts] => ['pop', 0.3 + k * 0.09, { pitch: k / 9 }]), ...wishes.map((_, k): [Sfx, number, SfxOpts] => ['check', 2.7 + k * 0.45, {}])]} />
           {'Happy 2027'.split('').map((ch, k) => (
             <motion.span key={k} className="inline-block" initial={{ y: '-0.8em', opacity: 0, rotate: k % 2 ? 8 : -8 }} animate={{ y: 0, opacity: 1, rotate: 0 }}
@@ -1126,7 +1125,7 @@ function slidesFor(s: WrappedStats, onAccent: () => void): Slide[] {
           </div>
         </div>
         <motion.div {...rise(8)} className="flex items-end justify-between">
-          <span className="text-[15px]" style={{ color: XC.cream2 }}>Happy New Year from BULK. Here&apos;s to a green 2027.</span>
+          <span className="text-[15px]" style={{ color: XC.cream2 }}>Happy New Year from bulkstats. Here&apos;s to a green 2027.</span>
           <BulkMark height={20} />
         </motion.div>
       </div>
@@ -1343,7 +1342,8 @@ export function WrappedStory({ stats, portfolio = null }: { stats: WrappedStats;
     } finally { setBusy(false); }
   };
   const shareText = `My BULK Wrapped: ${usd(stats.volume)} traded${stats.markets[0] ? `, mostly ${coin(stats.markets[0].symbol)}` : ''}. ${stats.club.name}${stats.shape ? `, a ${stats.shape.name} season` : ''}.`;
-  const shareUrl = typeof window !== 'undefined' ? `${window.location.origin}/wrapped/${stats.address}` : '';
+  // Always the public site (a share from localhost or a preview deploy used to post that address).
+  const shareUrl = `https://www.bulkstats.com/wrapped/${stats.address}${stats.accounts > 1 ? '?all=1' : ''}`;
 
   // Hold to pause, tap the left third to go back, anywhere else to go on.
   const down = useRef<{ t: number; x: number } | null>(null);
