@@ -967,7 +967,10 @@ function slidesFor(s: WrappedStats, onAccent: () => void): Slide[] {
     <Frame top={<><Kicker>You traded</Kicker><Big size={huge(Math.min(34, 100 / (`$${formatCompact(s.volume)}`.length * 0.6)), 190)}><Odometer value={`$${formatCompact(s.volume)}`} /></Big></>}
       bottom={<>{s.partialHistory && (
         <motion.div {...rise(4)} className="text-[12px] leading-snug" style={{ color: C.ink3 }}>
-          {`BULK only returned your latest ${s.closedTrades.toLocaleString('en-US')} closed trades, so the trade-by-trade slides start from ${s.first ? fullDate(s.first.openedAt || s.first.closedAt) : 'there'}.`}
+          {s.first && s.joinedAt && (s.first.openedAt || s.first.closedAt) - s.joinedAt < 7 * 86_400_000
+            // History reaches back to the start, with a gap BULK couldn't serve somewhere in it.
+            ? 'A small part of your history couldn\'t be read from BULK, so a few trades may be missing from the trade-by-trade slides.'
+            : `BULK only returned your latest ${s.closedTrades.toLocaleString('en-US')} closed trades, so the trade-by-trade slides start from ${s.first ? fullDate(s.first.openedAt || s.first.closedAt) : 'there'}.`}
         </motion.div>
       )}<StatRow items={[
         ...(s.fills > 0 ? [{ k: 'Fills', v: s.fills.toLocaleString('en-US') }] : []),
