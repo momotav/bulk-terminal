@@ -95,7 +95,15 @@ async function fetchAccount(address: string, withRank = true): Promise<AccountIn
     wallet.getLiquidations(address, { limit: 5000, type: 'liquidation' }).then((r) => r.events ?? []).catch(() => [] as RiskEvent[]),
   ]);
   const p = (profile as { profile?: { username?: string; display_name?: string; twitter_username?: string } } | null)?.profile;
-  return { address, w, rank, closed: closedRes.positions ?? [], partial: !!closedRes.partial, risk, name: p?.display_name || p?.username || p?.twitter_username || null };
+  // The deep read can come back cut short when BULK drops a page mid-way (it happened under the
+  // load right after Wrapped was posted: 400 trades instead of 1,874). Then the wallet page's
+  // normal read is asked too, and whichever reaches further back is used.
+  let closed = closedRes.positions ?? [], partial = !!closedRes.partial;
+  if (partial) {
+    const normal = await wallet.getClosedPositions(address, { limit: 10000 }).catch(() => null);
+    if (normal && (normal.positions?.length ?? 0) > closed.length) { closed = normal.positions; partial = !!normal.partial; }
+  }
+  return { address, w, rank, closed, partial, risk, name: p?.display_name || p?.username || p?.twitter_username || null };
 }
 
 async function markPrices(): Promise<Record<string, number>> {
